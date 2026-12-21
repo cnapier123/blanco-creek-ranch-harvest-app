@@ -41,6 +41,11 @@ create table if not exists public.harvests (
   weight_dressed   numeric(6,1) check (weight_dressed > 0),
   weight_estimated text check (weight_estimated in ('live','dressed')),
   hunter           text,
+  hunter_license   text,
+  hunter_address   text,
+  tag_no           text,
+  points_r         smallint check (points_r >= 0),
+  points_l         smallint check (points_l >= 0),
   notes            text,
   bc               jsonb,          -- raw B&C measurements as entered
   bc_gross         numeric(7,3),
@@ -108,3 +113,11 @@ revoke all on public.allowed_users from anon, authenticated;
 -- Handy view for spreadsheets and reports (respects the same security).
 create or replace view public.harvests_active with (security_invoker = true) as
   select * from public.harvests where not deleted;
+
+-- Columns added after the first release (safe on new and existing databases).
+alter table public.harvests
+  add column if not exists tag_no text,
+  add column if not exists points_r smallint,
+  add column if not exists points_l smallint,
+  add column if not exists hunter_license text,
+  add column if not exists hunter_address text;
