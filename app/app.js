@@ -171,6 +171,9 @@ function refreshForm() {
   // SCI
   const s = sciScore(readSCI());
   $('sciLive').textContent = s != null ? eighths(s) : '—';
+  const showBC = !$('bcBox').hidden && bc, showSCI = !$('sciBox').hidden && s != null;
+  $('scoreFoot').hidden = !(showBC || showSCI);
+  $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · deductions ${eighths(bc.c3)}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
 }
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
