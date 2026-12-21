@@ -99,7 +99,7 @@ function rutPhase(r) {
 const animalLabel = r => `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
 
 /* ---------- views ---------- */
-const VIEWS = ['log', 'records', 'summary', 'setup'];
+const VIEWS = ['log', 'records', 'summary', 'setup', 'tpwd'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'log';
   for (const x of VIEWS) $('v-' + x).hidden = x !== v;
@@ -107,6 +107,7 @@ function route() {
   if (v === 'records') renderList();
   if (v === 'summary') renderSummary();
   if (v === 'setup') renderSetup();
+  if (v === 'tpwd') renderTpwd();
 }
 addEventListener('hashchange', route);
 
@@ -139,6 +140,9 @@ function refreshForm() {
   const sp = radio('species'), sx = radio('sex');
   $('species_other').hidden = sp !== 'other';
   $('lacRow').hidden = sx !== 'doe';
+  $('ptsRow').hidden = sx !== 'buck';
+  const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
+  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
   $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
 
@@ -176,12 +180,13 @@ function resetForm() {
   $('f').reset();
   $('sciMore').open = false;
   $('harvest_date').value = today();
+  $('tag_no').value = nextTag() || '';
   $('formTitle').textContent = 'Log an animal';
   $('cancelEdit').hidden = true;
   $('delBtn').hidden = true;
   $('delBtn').classList.remove('arm');
   $('saveBtn').textContent = 'Save animal';
-  $('formErr').textContent = '';
+  $('formErr').textContent = ''; $('hunterNote').textContent = '';
   $('hunterList').innerHTML = [...new Set(live().map(r => r.hunter).filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
   refreshForm();
 }
@@ -197,6 +202,8 @@ function loadIntoForm(r) {
   $('w_dressed').value = r.weight_estimated === 'dressed' ? '' : (r.weight_dressed ?? '');
   $('harvest_date').value = r.harvest_date || today();
   $('hunter').value = r.hunter || ''; $('notes').value = r.notes || '';
+  $('tag_no').value = r.tag_no || ''; $('hunter_license').value = r.hunter_license || ''; $('hunter_address').value = r.hunter_address || '';
+  $('points_r').value = r.points_r ?? ''; $('points_l').value = r.points_l ?? '';
   const bc = r.bc || {}, sci = r.sci || {};
   for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
   for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
@@ -215,7 +222,8 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 $('f').addEventListener('submit', e => {
   e.preventDefault();
   const sp = radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
-  const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter'].filter(Boolean);
+  const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !$('tag_no').value.trim() && 'the tag number'].filter(Boolean);
+  for (const id of ['points_r', 'points_l']) if (sx === 'buck' && $(id).value.trim() && !/^\d{1,2}$/.test($(id).value.trim())) miss.push('points as whole numbers');
   let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   if ($('w_live').value && !(wl > 0)) miss.push('a valid live weight');
   if ($('w_dressed').value && !(wd > 0)) miss.push('a valid dressed weight');
@@ -240,6 +248,8 @@ $('f').addEventListener('submit', e => {
     lactating: sx === 'doe' ? (radio('lactating') === 'yes' ? true : radio('lactating') === 'no' ? false : null) : null,
     weight_live: wl > 0 ? wl : null, weight_dressed: wd > 0 ? wd : null, weight_estimated: est,
     hunter: $('hunter').value.trim() || null, notes: $('notes').value.trim() || null,
+    tag_no: $('tag_no').value.trim() || null, hunter_license: $('hunter_license').value.trim() || null, hunter_address: $('hunter_address').value.trim() || null,
+    points_r: sx === 'buck' && $('points_r').value.trim() ? +$('points_r').value : null, points_l: sx === 'buck' && $('points_l').value.trim() ? +$('points_l').value : null,
     bc: bc ? bcM : null, bc_gross: bc ? round3(bc.gross) : null, bc_net: bc ? round3(bc.net) : null,
     sci: sci != null ? sciM : null, sci_score: sci != null ? round3(sci) : null,
     entered_by: prev?.entered_by || settings.device, created_at: prev?.created_at || now, updated_at: now, deleted: false
@@ -247,7 +257,7 @@ $('f').addEventListener('submit', e => {
   records[rec.id] = rec;
   if (!outbox.includes(rec.id)) outbox.push(rec.id);
   persist();
-  toast(editing ? 'Changes saved' : `Saved: ${animalLabel(rec)}, ${rec.weight_dressed ?? '—'} lb dressed`);
+  toast(editing ? 'Changes saved' : `Saved: tag ${rec.tag_no}, ${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : ''}`);
   resetForm();
   sync();
 });
@@ -277,7 +287,7 @@ function fillSeason(sel, withAll) {
 function filtered() {
   const se = $('r_season').value, sp = $('r_species').value, pa = $('r_pasture').value, q = $('r_q').value.trim().toLowerCase();
   return live().filter(r => (!se || seasonOf(r.harvest_date) === se) && (!sp || r.species === sp) && (!pa || r.pasture === pa) &&
-    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''}`.toLowerCase().includes(q)))
+    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => b.harvest_date.localeCompare(a.harvest_date) || b.created_at.localeCompare(a.created_at));
 }
 const scoreText = r => r.bc_net != null ? `B&C ${eighths(r.bc_net)}` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
@@ -288,7 +298,8 @@ function renderList() {
   $('r_count').textContent = `${rows.length} animal${rows.length === 1 ? '' : 's'}`;
   $('r_empty').hidden = rows.length > 0;
   $('list').querySelector('tbody').innerHTML = rows.map(r => `<tr>
-    <td>${esc(r.harvest_date)}</td>
+    <td>${logNo(r) || ''}</td><td>${esc(r.tag_no || '')}</td>
+    <td>${esc(r.harvest_date)}</td><td>${esc(r.hunter || '')}</td>
     <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}</td>
     <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
     <td>${esc(r.pasture)}</td><td>${esc(scoreText(r))}</td>
@@ -297,7 +308,7 @@ function renderList() {
 for (const id of ['r_season', 'r_species', 'r_pasture', 'r_q']) $(id).addEventListener('input', renderList);
 $('list').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 
-const COLS = ['harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'hunter', 'notes', 'entered_by'];
+const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
 function csv() {
   const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
   return [COLS.concat('rut').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '').join(','))].join('\n');
@@ -352,6 +363,44 @@ function renderSummary() {
 }
 $('s_season').addEventListener('input', renderSummary);
 
+/* ---------- TPWD log ---------- */
+function nextTag() {
+  const nums = live().map(r => r.tag_no).filter(t => /^\d+$/.test(t || '')).map(Number);
+  return nums.length ? String(Math.max(...nums) + 1) : '';
+}
+// Log number: position within its pasture and season, by date then tag.
+function logNo(r) {
+  if (!r.pasture || !r.harvest_date) return null;
+  const se = seasonOf(r.harvest_date);
+  const list = live().filter(x => x.pasture === r.pasture && seasonOf(x.harvest_date) === se).sort(logOrder);
+  return list.findIndex(x => x.id === r.id) + 1 || null;
+}
+function logOrder(a, b) { return a.harvest_date.localeCompare(b.harvest_date) || (+a.tag_no || 0) - (+b.tag_no || 0) || (a.created_at || '').localeCompare(b.created_at || ''); }
+function hunterInfo(name) {
+  const n = name.trim().toLowerCase();
+  if (!n) return null;
+  return live().filter(r => (r.hunter || '').toLowerCase() === n && (r.hunter_license || r.hunter_address)).sort((a, b) => b.harvest_date.localeCompare(a.harvest_date))[0] || null;
+}
+$('hunter').addEventListener('change', () => {
+  const h = hunterInfo($('hunter').value);
+  if (!h) { $('hunterNote').textContent = ''; return; }
+  let filled = false;
+  if (!$('hunter_license').value.trim() && h.hunter_license) { $('hunter_license').value = h.hunter_license; filled = true; }
+  if (!$('hunter_address').value.trim() && h.hunter_address) { $('hunter_address').value = h.hunter_address; filled = true; }
+  $('hunterNote').textContent = filled ? `License and address filled in from ${h.harvest_date}` : '';
+});
+const SP_CODE = { whitetail: 'WT', axis: 'Axis' };
+function renderTpwd() {
+  fillSeason($('t_season'), false);
+  const se = $('t_season').value, pa = $('t_pasture').value;
+  $('t_label').innerHTML = `<b>${esc(pa)} Pasture</b> ${esc(se)}`;
+  const rows = live().filter(r => r.pasture === pa && seasonOf(r.harvest_date) === se).sort(logOrder);
+  const md = d => { const [y, m, dd] = d.split('-'); return `${m}/${dd}/${y}`; };
+  $('tlog').querySelector('tbody').innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.tag_no || '')}</td><td>${esc(md(r.harvest_date))}</td><td>${esc(SP_CODE[r.species] || r.species_other || r.species)}</td><td>${r.sex === 'buck' ? 'M' : 'F'}</td><td>${esc(r.age || '')}</td><td>${esc(r.points_r ?? '')}</td><td>${esc(r.points_l ?? '')}</td><td>${esc(r.hunter || '')}</td><td>${esc(r.hunter_license || '')}</td><td>${esc(r.hunter_address || '')}</td></tr>`).join('') || '<tr><td colspan="11">No animals logged for this pasture and season.</td></tr>';
+}
+for (const id of ['t_season', 't_pasture']) $(id).addEventListener('input', renderTpwd);
+$('printLog').addEventListener('click', () => { try { print(); } catch { toast('Printing is not available here'); } });
+
 /* ---------- setup ---------- */
 function renderSetup() {
   $('st_ratio').value = settings.ratio; $('st_ranch').checked = !!settings.useRanch;
@@ -386,8 +435,8 @@ function renderCloud() {
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
-const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
-const fromRow = row => Object.assign({}, row, { weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
+const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
+const fromRow = row => Object.assign({}, row, { points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
 
 async function sync() {
   pill();

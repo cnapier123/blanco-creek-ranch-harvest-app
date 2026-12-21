@@ -71,6 +71,11 @@
       <div class="seg wrap" id="ages"></div>
     </fieldset>
 
+    <div class="pair" id="ptsRow" hidden>
+      <label class="fld">Points, right<input id="points_r" inputmode="numeric" autocomplete="off"></label>
+      <label class="fld">Points, left<input id="points_l" inputmode="numeric" autocomplete="off"></label>
+    </div>
+
     <fieldset class="row">
       <legend>Pasture</legend>
       <div class="seg">
@@ -94,15 +99,29 @@
     </fieldset>
 
     <div class="pair">
-      <label class="fld">Date
+      <label class="fld">Tag or permit no.
+        <input id="tag_no" inputmode="numeric" autocomplete="off">
+        <span class="est" id="tagNote"></span>
+      </label>
+      <label class="fld">Date of kill
         <input type="date" id="harvest_date">
         <span class="est" id="rutNote"></span>
       </label>
+    </div>
+
+    <div class="pair">
       <label class="fld"><span>Hunter</span>
         <input id="hunter" autocomplete="off" list="hunterList">
         <datalist id="hunterList"></datalist>
+        <span class="est" id="hunterNote"></span>
+      </label>
+      <label class="fld"><span>Hunting license no.</span>
+        <input id="hunter_license" inputmode="numeric" autocomplete="off">
       </label>
     </div>
+    <label class="fld"><span>Hunter's address</span>
+      <textarea id="hunter_address" rows="2" autocomplete="off"></textarea>
+    </label>
 
     <details class="score" id="bcBox" hidden open>
       <summary>Boone &amp; Crockett typical score <b id="bcLive">—</b></summary>
@@ -150,14 +169,38 @@
   <div class="bar">
     <span id="r_count"></span>
     <span class="grow"></span>
+    <a class="btn ghost" href="#tpwd">TPWD field log</a>
     <button type="button" class="ghost" id="copyCsv">Copy CSV</button>
     <button type="button" class="ghost" id="dlCsv">Download CSV</button>
   </div>
   <table class="stack list" id="list">
-    <thead><tr><th>Date</th><th>Animal</th><th>Age</th><th>Dressed lb</th><th>Live lb</th><th>Pasture</th><th>Score</th><th></th></tr></thead>
+    <thead><tr><th>No.</th><th>Tag</th><th>Date</th><th>Hunter</th><th>Animal</th><th>Age</th><th>Dressed lb</th><th>Live lb</th><th>Pasture</th><th>Score</th><th></th></tr></thead>
     <tbody></tbody>
   </table>
   <p class="empty" id="r_empty" hidden>No animals logged for this filter yet.</p>
+</section>
+
+<!-- TPWD FIELD LOG (printable) -->
+<section id="v-tpwd" class="view" hidden>
+  <div class="filters noprint">
+    <label class="fld">Season<select id="t_season"></select></label>
+    <label class="fld">Pasture<select id="t_pasture"><option>River</option><option>Trophy</option></select></label>
+  </div>
+  <div class="bar noprint">
+    <a class="btn ghost" href="#records">Back to records</a>
+    <span class="grow"></span>
+    <button type="button" class="go" id="printLog">Print</button>
+  </div>
+  <div class="tpwd">
+    <h2>TPWD Field Log and Cold Storage Record Book</h2>
+    <p class="tmeta"><span>Ranch: <b>Blanco Creek Ranch</b></span><span>County: <b>Uvalde</b></span><span id="t_label"></span></p>
+    <div class="scroll">
+      <table class="tlog" id="tlog">
+        <thead><tr><th>No.</th><th>Tag or permit no.</th><th>Date of kill</th><th>Species</th><th>Sex</th><th>Age</th><th>Points R</th><th>Points L</th><th>Hunter name</th><th>Hunting license no.</th><th>Hunter's address</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
 </section>
 
 <!-- SUMMARY -->
