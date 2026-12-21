@@ -84,16 +84,11 @@
       </div>
     </fieldset>
 
-    <div class="pair">
-      <label class="fld"><span>Blind <small>(optional)</small></span>
-        <input id="blind" autocomplete="off" list="blindList" placeholder="Blind name or number">
-        <datalist id="blindList"></datalist>
-        <span class="chips" id="blindChips"></span>
-      </label>
-      <label class="fld"><span>Shot distance, yards <small>(optional)</small></span>
-        <input id="shot_yards" inputmode="numeric" autocomplete="off">
-      </label>
-    </div>
+    <label class="fld"><span>Blind <small>(optional)</small></span>
+      <input id="blind" autocomplete="off" list="blindList" placeholder="Blind number">
+      <datalist id="blindList"></datalist>
+      <span class="chips" id="blindChips"></span>
+    </label>
 
     <fieldset class="row">
       <legend>Weight (lb) <small>fill in either one</small></legend>
@@ -134,8 +129,38 @@
       <textarea id="hunter_address" rows="2" autocomplete="off"></textarea>
     </label>
 
-    <details class="score" id="bcBox" hidden open>
-      <summary>Boone &amp; Crockett typical score <b id="bcLive">—</b></summary>
+    <details class="score" id="shotBox">
+      <summary>Shot details <small>(optional)</small> <b id="shotLive"></b></summary>
+      <div class="pair">
+        <label class="fld">Time of shot<input type="time" id="shot_time"></label>
+        <label class="fld">Shot distance, yards<input id="shot_yards" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <fieldset class="row">
+        <legend>Weapon</legend>
+        <div class="seg wrap">
+          <label><input type="radio" name="weapon" id="wp-rifle" value="Rifle"><span>Rifle</span></label>
+          <label><input type="radio" name="weapon" id="wp-bow" value="Bow"><span>Bow</span></label>
+          <label><input type="radio" name="weapon" id="wp-xbow" value="Crossbow"><span>Crossbow</span></label>
+          <label><input type="radio" name="weapon" id="wp-muzzle" value="Muzzleloader"><span>Muzzleloader</span></label>
+        </div>
+      </fieldset>
+      <label class="fld">Caliber or cartridge<input id="caliber" autocomplete="off" list="caliberList" placeholder="e.g. 6.5 Creedmoor"><datalist id="caliberList"></datalist></label>
+      <fieldset class="row">
+        <legend>Shot placement</legend>
+        <div class="seg wrap">
+          <label><input type="radio" name="placement" id="pl-hl" value="Heart/lungs"><span>Heart/lungs</span></label>
+          <label><input type="radio" name="placement" id="pl-sh" value="Shoulder"><span>Shoulder</span></label>
+          <label><input type="radio" name="placement" id="pl-nk" value="Neck"><span>Neck</span></label>
+          <label><input type="radio" name="placement" id="pl-hd" value="Head"><span>Head</span></label>
+          <label><input type="radio" name="placement" id="pl-gt" value="Gut"><span>Gut</span></label>
+          <label><input type="radio" name="placement" id="pl-ot" value="Other"><span>Other</span></label>
+        </div>
+      </fieldset>
+      <label class="fld">How far it ran, yards <small>(0 if it dropped)</small><input id="ran_yards" inputmode="numeric" autocomplete="off"></label>
+    </details>
+
+    <details class="score" id="bcBox" hidden>
+      <summary>Add B&amp;C score <small>(optional)</small> <b id="bcLive">—</b></summary>
       <p class="hint">Inches. Type decimals or eighths like <code>5 3/8</code>. Blank boxes count as zero. Green score, not an official B&amp;C entry.</p>
       <div class="pair three">
         <label class="fld">D. Inside spread<input id="bc_D" inputmode="text"></label>
@@ -146,8 +171,8 @@
       <div class="totals" id="bcTotals"></div>
     </details>
 
-    <details class="score" id="sciBox" hidden open>
-      <summary>SCI score <b id="sciLive">—</b></summary>
+    <details class="score" id="sciBox" hidden>
+      <summary>Add SCI score <small>(optional)</small> <b id="sciLive">—</b></summary>
       <p class="hint">Inches. Main beam length is all you need. Measurements add together with no deductions.</p>
       <div class="scroll"><table class="meas" id="sciTable"></table></div>
       <details class="more" id="sciMore">

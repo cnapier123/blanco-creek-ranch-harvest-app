@@ -146,6 +146,8 @@ function refreshForm() {
   $('ptsRow').hidden = sx !== 'buck';
   renderPhotos();
   renderBlinds();
+  $('shotLive').textContent = [radio('weapon'), $('shot_yards').value.trim() && $('shot_yards').value.trim() + ' yd', radio('placement')].filter(Boolean).join(' · ');
+  $('caliberList').innerHTML = [...new Set(live().map(r => r.caliber).filter(Boolean))].sort().map(c => `<option value="${esc(c)}">`).join('');
   const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
   $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
@@ -187,7 +189,7 @@ function resetForm() {
   editing = null;
   draftId = uuid(); formPhotos = []; photoWarned = false;
   $('f').reset();
-  $('sciMore').open = false;
+  $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false;
   $('harvest_date').value = today();
   $('tag_no').value = nextTag() || '';
   $('formTitle').textContent = 'Log an animal';
@@ -216,6 +218,10 @@ function loadIntoForm(r) {
   $('tag_no').value = r.tag_no || ''; $('hunter_license').value = r.hunter_license || ''; $('hunter_address').value = r.hunter_address || '';
   $('points_r').value = r.points_r ?? ''; $('points_l').value = r.points_l ?? '';
   $('blind').value = r.blind || ''; $('shot_yards').value = r.shot_yards ?? '';
+  $('shot_time').value = r.shot_time ? r.shot_time.slice(0, 5) : ''; setRadio('weapon', r.weapon || ''); $('caliber').value = r.caliber || '';
+  setRadio('placement', r.shot_placement || ''); $('ran_yards').value = r.ran_yards ?? '';
+  $('shotBox').open = !!(r.shot_time || r.weapon || r.caliber || r.shot_placement || r.ran_yards != null || r.shot_yards);
+  $('bcBox').open = !!r.bc; $('sciBox').open = !!r.sci;
   const bc = r.bc || {}, sci = r.sci || {};
   for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
   for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
@@ -235,7 +241,7 @@ $('f').addEventListener('submit', e => {
   e.preventDefault();
   const sp = radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
   const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !$('tag_no').value.trim() && 'the tag number'].filter(Boolean);
-  if ($('shot_yards').value.trim() && !/^\d{1,4}$/.test($('shot_yards').value.trim())) miss.push('shot distance as a whole number of yards');
+  for (const [id, l] of [['shot_yards', 'shot distance'], ['ran_yards', 'how far it ran']]) if ($(id).value.trim() && !/^\d{1,4}$/.test($(id).value.trim())) miss.push(l + ' as a whole number of yards');
   for (const id of ['points_r', 'points_l']) if (sx === 'buck' && $(id).value.trim() && !/^\d{1,2}$/.test($(id).value.trim())) miss.push('points as whole numbers');
   let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   if ($('w_live').value && !(wl > 0)) miss.push('a valid live weight');
@@ -261,6 +267,8 @@ $('f').addEventListener('submit', e => {
     harvest_date: date, species: sp, species_other: sp === 'other' ? $('species_other').value.trim() : null,
     sex: sx, age: radio('age') || null, pasture: pa,
     blind: $('blind').value.trim() || null, shot_yards: $('shot_yards').value.trim() ? +$('shot_yards').value : null,
+    shot_time: $('shot_time').value || null, weapon: radio('weapon') || null, caliber: $('caliber').value.trim() || null,
+    shot_placement: radio('placement') || null, ran_yards: $('ran_yards').value.trim() ? +$('ran_yards').value : null,
     lactating: sx === 'doe' ? (radio('lactating') === 'yes' ? true : radio('lactating') === 'no' ? false : null) : null,
     weight_live: wl > 0 ? wl : null, weight_dressed: wd > 0 ? wd : null, weight_estimated: est,
     hunter: $('hunter').value.trim() || null, notes: $('notes').value.trim() || null,
@@ -324,7 +332,7 @@ function renderList() {
 for (const id of ['r_season', 'r_species', 'r_pasture', 'r_q']) $(id).addEventListener('input', renderList);
 $('list').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 
-const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'blind', 'shot_yards', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
+const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'blind', 'shot_yards', 'shot_time', 'weapon', 'caliber', 'shot_placement', 'ran_yards', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
 function csv() {
   const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
   return [COLS.concat('rut').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '').join(','))].join('\n');
@@ -544,8 +552,8 @@ function renderCloud() {
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
-const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'blind', 'shot_yards', 'photos', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
-const fromRow = row => Object.assign({}, row, { photos: Array.isArray(row.photos) ? row.photos : null, shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
+const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'blind', 'shot_yards', 'shot_time', 'weapon', 'caliber', 'shot_placement', 'ran_yards', 'photos', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
+const fromRow = row => Object.assign({}, row, { ran_yards: row.ran_yards == null ? null : +row.ran_yards, photos: Array.isArray(row.photos) ? row.photos : null, shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
 
 async function sync() {
   pill();
