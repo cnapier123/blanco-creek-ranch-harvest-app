@@ -39,6 +39,11 @@ GitHub Pages or Cloudflare Pages also work. The site must use https, or the offl
 - **iPhone (Safari):** open the link, tap Share, then **Add to Home Screen**, and sign in from the installed icon.
 - **Computer:** just open the link and sign in. The Records tab has **Download CSV** for Excel.
 
+## 4. Add the ranch map
+
+On a computer, sign in, open the **Map** tab and choose the map file. This is needed once; every signed-in device then gets it.
+Use **Place** or **Move on map** to set a blind's spot. To swap the map later, use **Setup > Ranch map**.
+
 ## How security works
 
 - Without signing in, nobody can read or change anything, even with the link and the key in config.js.
