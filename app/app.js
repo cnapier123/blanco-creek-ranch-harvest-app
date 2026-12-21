@@ -8,7 +8,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
@@ -102,12 +102,13 @@ function rutPhase(r) {
 const animalLabel = r => `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
 
 /* ---------- views ---------- */
-const VIEWS = ['log', 'records', 'summary', 'setup', 'tpwd'];
+const VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'log';
   for (const x of VIEWS) $('v-' + x).hidden = x !== v;
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === v);
   if (v === 'records') renderList();
+  if (v === 'map') { renderMap(); loadMap(); } else stopPlacing();
   if (v === 'summary') renderSummary();
   if (v === 'setup') renderSetup();
   if (v === 'tpwd') renderTpwd();
@@ -478,11 +479,11 @@ async function photoUrl(path) {
   const { data } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600);
   return data?.signedUrl ? (urlCache[path] = data.signedUrl) : null;
 }
-async function shrink(file) {
+async function shrink(file, edge = 1600) {
   let img;
   try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
-  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const k = Math.min(1, edge / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
@@ -529,6 +530,173 @@ async function uploadPhotos() {
     photoQ = photoQ.filter(p => p !== path); LS.set(K.photoQ, photoQ);
   }
 }
+
+/* ---------- harvest map ---------- */
+// The map image is never part of the website, because the site and its code are public. It
+// lives in the private photo bucket and is cached on the device for offline use. Each blind's
+// spot is kept in the same file: JSON after the end of the JPEG data, as fractions of the
+// image's width and height. Image viewers ignore it.
+const MAP_PATH = 'map/ranch-map.jpg', MAP_KEY = 'ranch-map', PIN_MARK = '\nBCRPINS:';
+let mapJpeg = null, mapPins = {}, mapSel = null, mapZoom = 1, placing = null, mapState = 'loading', mapLoading = false;
+const allBlinds = () => Object.values(BLINDS).flat().sort((a, b) => a - b);
+const blindKey = b => { const m = String(b ?? '').trim().match(/^(?:blind\s*)?#?\s*0*(\d+)$/i); return m ? m[1] : String(b ?? '').trim(); };
+
+async function splitMap(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const from = Math.max(0, bytes.length - 20000);
+  const tail = new TextDecoder('latin1').decode(bytes.subarray(from)), i = tail.lastIndexOf(PIN_MARK);
+  if (i < 0) return { jpeg: blob, pins: {} };
+  const pins = {};
+  try {
+    for (const [b, p] of Object.entries(JSON.parse(tail.slice(i + PIN_MARK.length))))
+      if (Array.isArray(p) && p.length === 2 && p.every(n => typeof n === 'number' && n >= 0 && n <= 1)) pins[b] = p;
+  } catch {}
+  return { jpeg: blob.slice(0, from + i, 'image/jpeg'), pins };
+}
+async function useMap(blob) {
+  const { jpeg, pins } = await splitMap(blob);
+  mapJpeg = jpeg; mapPins = pins;
+  if ($('mapImg').src) URL.revokeObjectURL($('mapImg').src);
+  $('mapImg').src = URL.createObjectURL(jpeg);
+  mapState = 'ready';
+}
+// Shows the copy on this device, then fetches the shared one if it is newer.
+async function loadMap() {
+  if (mapLoading || placing) return;
+  mapLoading = true;
+  try {
+    if (!mapJpeg) { const b = await IDB.get(MAP_KEY).catch(() => null); if (b) { await useMap(b); renderMap(); } }
+    if (sb && user && navigator.onLine) {
+      const store = sb.storage.from(BUCKET), [dir, name] = MAP_PATH.split('/');
+      const { data, error } = await store.list(dir, { search: name });
+      if (error) throw error;
+      const stamp = data.find(f => f.name === name)?.updated_at;
+      if (stamp && (stamp !== LS.get(K.map) || !mapJpeg)) {
+        const got = await store.download(`${MAP_PATH}?v=${encodeURIComponent(stamp)}`);
+        if (got.error) throw got.error;
+        if (!placing) { await useMap(got.data); await IDB.put(MAP_KEY, got.data).then(() => LS.set(K.map, stamp), () => {}); }
+      }
+    }
+    if (!mapJpeg) mapState = 'none';
+  } catch { if (!mapJpeg) mapState = 'failed'; }
+  finally { mapLoading = false; }
+  renderMap();
+}
+// Saves for everyone when the cloud is connected; the device copy changes only if that works.
+async function saveMap(jpeg, pins) {
+  const file = new Blob([jpeg, PIN_MARK + JSON.stringify(pins)], { type: 'image/jpeg' });
+  if (sb) {
+    if (!user) throw new Error('sign in on the Setup tab first');
+    if (!navigator.onLine) throw new Error('this needs a signal');
+    const { error } = await sb.storage.from(BUCKET).upload(MAP_PATH, file, { contentType: 'image/jpeg', upsert: true, cacheControl: '0' });
+    if (error) throw error;
+  }
+  await useMap(file);
+  LS.set(K.map, null);
+  await IDB.put(MAP_KEY, file).catch(() => {});
+}
+for (const id of ['mapFile', 'mapFile2']) $(id).addEventListener('change', async e => {
+  const file = e.target.files?.[0]; e.target.value = '';
+  if (!file) return;
+  toast('Saving map…');
+  try {
+    let { jpeg, pins } = await splitMap(file);
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (head[0] !== 0xff || head[1] !== 0xd8 || jpeg.size > 4.8e6) jpeg = await shrink(file, 3000);
+    await saveMap(jpeg, pins);
+    toast('Map saved'); location.hash = '#map'; renderMap();
+  } catch (err) { toast(`Map not saved: ${err.message || 'that file could not be read'}`); }
+});
+
+function mapRows() {
+  const se = $('m_season').value, sp = $('m_species').value, sx = $('m_sex').value;
+  return live().filter(r => (!se || seasonOf(r.harvest_date) === se) && (!sp || r.species === sp) && (!sx || r.sex === sx));
+}
+function renderMap() {
+  fillSeason($('m_season'), true);
+  const by = {};
+  for (const r of mapRows()) (by[blindKey(r.blind)] ||= []).push(r);
+  const none = by['']?.length || 0; delete by[''];
+  const n = b => by[b]?.length || 0, max = Math.max(1, ...allBlinds().map(n));
+
+  $('mapWrap').hidden = !mapJpeg;
+  $('mapMissing').hidden = !!mapJpeg || mapState === 'loading';
+  const canAdd = !sb || user;
+  $('mapAddBtn').hidden = !canAdd || mapState === 'failed';
+  $('mapMissingText').textContent = mapState === 'failed' ? 'The map could not be loaded. It will try again when you reopen this tab with a signal.'
+    : canAdd ? 'Pick the ranch map file once. It is stored privately and shows up on every signed-in device.' : 'Sign in on the Setup tab to see the ranch map.';
+  $('mapInner').style.width = mapZoom * 100 + '%';
+  $('mapIn').disabled = mapZoom >= 4; $('mapOut').disabled = mapZoom <= 1;
+  $('mapPins').innerHTML = allBlinds().filter(b => mapPins[b] && b !== placing?.b).map(b =>
+    `<button type="button" class="pin${n(b) ? ' has' : ''}${b === mapSel ? ' on' : ''}" data-b="${b}" style="left:${mapPins[b][0] * 100}%;top:${mapPins[b][1] * 100}%;--k:${Math.sqrt(n(b) / max).toFixed(2)}" aria-pressed="${b === mapSel}" aria-label="Blind ${b}, ${n(b)} animal${n(b) === 1 ? '' : 's'}">${b}${n(b) ? `<i>${n(b)}</i>` : ''}</button>`).join('') +
+    (placing?.at ? `<span class="pin on" style="left:${placing.at[0] * 100}%;top:${placing.at[1] * 100}%;--k:1">${placing.b}</span>` : '');
+  $('mapInner').classList.toggle('placing', !!placing);
+  $('placeBar').hidden = !placing;
+  if (placing) { $('placeText').textContent = placing.at ? `Blind ${placing.b} goes here. Tap again to adjust.` : `Tap the map where blind ${placing.b} is.`; $('placeSave').disabled = !placing.at; }
+  $('mapNote').textContent = none ? `${none} animal${none === 1 ? ' has' : 's have'} no blind entered, so ${none === 1 ? 'it is' : 'they are'} not on the map. Edit a record to add one.` : '';
+  renderMapPanel(by, n);
+}
+function renderMapPanel(by, n) {
+  const place = (b, label) => mapJpeg && !placing && (!sb || user) ? `<button type="button" class="ghost" data-place="${b}">${label}</button>` : '';
+  if (mapSel) {
+    const rs = (by[mapSel] || []).sort((a, b) => b.harvest_date.localeCompare(a.harvest_date));
+    const w = rs.map(r => r.weight_dressed).filter(x => x > 0), shots = rs.map(r => r.shot_yards).filter(x => x > 0);
+    const facts = [[rs.length, rs.length === 1 ? 'animal' : 'animals'], [rs.filter(r => r.sex === 'buck').length, 'bucks'], [rs.filter(r => r.sex === 'doe').length, 'does'],
+      w.length && [Math.round(avg(w)), 'lb avg dressed'], shots.length && [Math.round(avg(shots)), 'yd avg shot']].filter(Boolean);
+    $('mapPanel').innerHTML = `<div class="card"><div class="formhead"><h2>Blind ${esc(mapSel)} <small>${esc(pastureOfBlind(mapSel) || '')}</small></h2><button type="button" class="ghost" data-all>All blinds</button></div>
+      <div class="facts">${facts.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      ${rs.length ? `<ul class="taken">${rs.map(r => `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(animalLabel(r))}</b><span>${esc([r.harvest_date, r.age && r.age + ' yrs', r.weight_dressed && Math.round(r.weight_dressed) + ' lb dressed' + (r.weight_estimated === 'dressed' ? ' (est)' : ''), scoreText(r), r.hunter].filter(Boolean).join(' · '))}</span></button></li>`).join('')}</ul>` : '<p class="muted">Nothing taken here for this filter.</p>'}
+      ${allBlinds().includes(mapSel) ? place(mapSel, mapPins[mapSel] ? 'Move on map' : 'Place on map') : ''}</div>`;
+    return;
+  }
+  const names = [...new Set([...allBlinds(), ...Object.keys(by)])].sort((a, b) => n(b) - n(a) || a.localeCompare(b, undefined, { numeric: true }));
+  const max = Math.max(1, ...names.map(n)), unplaced = mapJpeg ? allBlinds().filter(b => !mapPins[b]) : [];
+  $('mapPanel').innerHTML = `<div class="card"><h2>Animals by blind</h2><ul class="blindlist">${names.map(b =>
+    `<li><button type="button" data-sel="${esc(b)}"><span>${esc(b)}</span><span class="t"><span class="f" style="width:${n(b) / max * 100}%"></span></span><em>${n(b)}</em></button></li>`).join('')}</ul></div>` +
+    (unplaced.length && !placing ? `<div class="card"><h3>Not on the map yet</h3><p>${unplaced.length === 1 ? `Blind ${unplaced[0]} has` : 'These blinds have'} no spot on the map.</p><div class="bar">${unplaced.map(b => place(b, `Place blind ${b}`)).join('')}</div></div>` : '');
+}
+for (const id of ['m_season', 'm_species', 'm_sex']) $(id).addEventListener('input', renderMap);
+const stopPlacing = () => { placing = null; };
+$('mapPanel').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.id) { if (records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); return; }
+  if (b.dataset.place) { placing = { b: b.dataset.place, at: null }; $('mapWrap').scrollIntoView({ block: 'nearest' }); }
+  else mapSel = b.dataset.sel ?? null;
+  renderMap();
+});
+$('mapInner').addEventListener('click', e => {
+  if (placing) {
+    if (placing.busy) return;
+    const q = $('mapImg').getBoundingClientRect(), f = (v, a, s) => Math.round(Math.min(1, Math.max(0, (v - a) / s)) * 1e4) / 1e4;
+    placing.at = [f(e.clientX, q.left, q.width), f(e.clientY, q.top, q.height)];
+  } else {
+    // Neighboring pins can overlap on a phone, so a tap picks the closest one.
+    let hit = e.target.closest('.pin');
+    if (!hit) return;
+    if (e.detail) {
+      const far = p => { const q = p.getBoundingClientRect(); return Math.hypot(q.left + q.width / 2 - e.clientX, q.top + q.height / 2 - e.clientY); };
+      hit = [...$('mapPins').children].reduce((a, p) => far(p) < far(a) ? p : a, hit);
+    }
+    mapSel = mapSel === hit.dataset.b ? null : hit.dataset.b;
+  }
+  renderMap();
+});
+$('placeCancel').addEventListener('click', () => { stopPlacing(); renderMap(); });
+$('placeSave').addEventListener('click', async () => {
+  const p = placing; if (!p?.at || p.busy) return;
+  p.busy = true; $('placeSave').disabled = true;
+  try { await saveMap(mapJpeg, { ...mapPins, [p.b]: p.at }); toast(`Blind ${p.b} saved on the map`); if (placing === p) stopPlacing(); }
+  catch (err) { p.busy = false; toast(`Not saved: ${err.message || 'try again'}`); }
+  renderMap();
+});
+function zoomMap(z) {
+  // Zoom toward the selected blind, or the middle of what is showing.
+  const s = $('mapScroll'), [cx, cy] = !placing && mapPins[mapSel] || [(s.scrollLeft + s.clientWidth / 2) / s.scrollWidth, (s.scrollTop + s.clientHeight / 2) / s.scrollHeight];
+  mapZoom = Math.min(4, Math.max(1, z)); renderMap();
+  s.scrollLeft = cx * s.scrollWidth - s.clientWidth / 2; s.scrollTop = cy * s.scrollHeight - s.clientHeight / 2;
+}
+$('mapIn').addEventListener('click', () => zoomMap(mapZoom * 1.5));
+$('mapOut').addEventListener('click', () => zoomMap(mapZoom / 1.5));
 
 /* ---------- setup ---------- */
 function renderSetup() {
@@ -593,7 +761,7 @@ async function sync() {
     persist();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'log' || !v) renderPhotos(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'map') { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); }
 }
 
 function initCloud() {
