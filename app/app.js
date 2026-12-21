@@ -141,6 +141,7 @@ function refreshForm() {
   $('species_other').hidden = sp !== 'other';
   $('lacRow').hidden = sx !== 'doe';
   $('ptsRow').hidden = sx !== 'buck';
+  renderBlinds();
   const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
   $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
@@ -208,6 +209,7 @@ function loadIntoForm(r) {
   $('hunter').value = r.hunter || ''; $('notes').value = r.notes || '';
   $('tag_no').value = r.tag_no || ''; $('hunter_license').value = r.hunter_license || ''; $('hunter_address').value = r.hunter_address || '';
   $('points_r').value = r.points_r ?? ''; $('points_l').value = r.points_l ?? '';
+  $('blind').value = r.blind || ''; $('shot_yards').value = r.shot_yards ?? '';
   const bc = r.bc || {}, sci = r.sci || {};
   for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
   for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
@@ -227,6 +229,7 @@ $('f').addEventListener('submit', e => {
   e.preventDefault();
   const sp = radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
   const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !$('tag_no').value.trim() && 'the tag number'].filter(Boolean);
+  if ($('shot_yards').value.trim() && !/^\d{1,4}$/.test($('shot_yards').value.trim())) miss.push('shot distance as a whole number of yards');
   for (const id of ['points_r', 'points_l']) if (sx === 'buck' && $(id).value.trim() && !/^\d{1,2}$/.test($(id).value.trim())) miss.push('points as whole numbers');
   let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   if ($('w_live').value && !(wl > 0)) miss.push('a valid live weight');
@@ -249,6 +252,7 @@ $('f').addEventListener('submit', e => {
     id: editing || uuid(),
     harvest_date: date, species: sp, species_other: sp === 'other' ? $('species_other').value.trim() : null,
     sex: sx, age: radio('age') || null, pasture: pa,
+    blind: $('blind').value.trim() || null, shot_yards: $('shot_yards').value.trim() ? +$('shot_yards').value : null,
     lactating: sx === 'doe' ? (radio('lactating') === 'yes' ? true : radio('lactating') === 'no' ? false : null) : null,
     weight_live: wl > 0 ? wl : null, weight_dressed: wd > 0 ? wd : null, weight_estimated: est,
     hunter: $('hunter').value.trim() || null, notes: $('notes').value.trim() || null,
@@ -312,7 +316,7 @@ function renderList() {
 for (const id of ['r_season', 'r_species', 'r_pasture', 'r_q']) $(id).addEventListener('input', renderList);
 $('list').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 
-const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
+const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'blind', 'shot_yards', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
 function csv() {
   const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
   return [COLS.concat('rut').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '').join(','))].join('\n');
@@ -354,6 +358,9 @@ function renderSummary() {
   const card = (t, body) => body ? `<div class="card"><h3>${t}</h3>${body}</div>` : '';
   const wtB = ageBars('whitetail', 'buck'), wtD = ageBars('whitetail', 'doe'), rutW = rutBars('whitetail'), rutA = rutBars('axis');
   const tB = top('bc_net', 'B&C'), tS = top('sci_score', 'SCI');
+  const bn = {}; for (const r of rs) if (r.blind) { const k = `${r.pasture} · ${r.blind}`; bn[k] = (bn[k] || 0) + 1; }
+  const blindBars = Object.entries(bn).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l, v]) => ({ l, v, n: null }));
+  const shots = rs.map(r => r.shot_yards).filter(x => x > 0);
   $('sumBody').innerHTML = `<div class="kpis">${kp.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
   <div class="sgrid">
     ${card('Whitetail buck dressed weight by age', wtB.length && bars(wtB, ' lb'))}
@@ -361,6 +368,8 @@ function renderSummary() {
     ${card(`Whitetail weight, pre vs post rut (peak ${esc(settings.rutWt)})`, rutW.length && bars(rutW, ' lb'))}
     ${card(`Axis weight, pre vs post rut (peak ${esc(settings.rutAx)})`, rutA.length && bars(rutA, ' lb'))}
     ${card('Animals by pasture', bars(pastures, ''))}
+    ${card('Animals by blind', blindBars.length && bars(blindBars, ''))}
+    ${card('Average shot distance', shots.length && `<div class="kpis" style="margin:0"><div><b>${Math.round(avg(shots))}</b><span>yards, ${shots.length} shot${shots.length === 1 ? '' : 's'} (longest ${Math.max(...shots)})</span></div></div>`)}
     ${card('Top B&C whitetail bucks (net typical)', tB && `<ol class="top5">${tB}</ol>`)}
     ${card('Top SCI axis bucks', tS && `<ol class="top5">${tS}</ol>`)}
   </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
@@ -399,6 +408,18 @@ function applyHunter() {
 }
 $('hunter').addEventListener('change', applyHunter);
 const SP_CODE = { whitetail: 'WT', axis: 'Axis' };
+// Blind quick picks: blinds already used in the chosen pasture, most used first.
+function blindsFor(pa) {
+  const n = {};
+  for (const r of live()) if (r.blind && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b, undefined, { numeric: true }));
+}
+function renderBlinds() {
+  const list = blindsFor(radio('pasture'));
+  $('blindList').innerHTML = list.map(b => `<option value="${esc(b)}">`).join('');
+  $('blindChips').innerHTML = list.slice(0, 8).map(b => `<button type="button" class="chip${$('blind').value === b ? ' on' : ''}" data-b="${esc(b)}">${esc(b)}</button>`).join('');
+}
+$('blindChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; $('blind').value = b.dataset.b; renderBlinds(); });
 function renderTpwd() {
   fillSeason($('t_season'), false);
   const se = $('t_season').value, pa = $('t_pasture').value;
@@ -444,8 +465,8 @@ function renderCloud() {
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
-const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
-const fromRow = row => Object.assign({}, row, { points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
+const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'blind', 'shot_yards', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
+const fromRow = row => Object.assign({}, row, { shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
 
 async function sync() {
   pill();

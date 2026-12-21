@@ -121,3 +121,7 @@ alter table public.harvests
   add column if not exists points_l smallint,
   add column if not exists hunter_license text,
   add column if not exists hunter_address text;
+
+alter table public.harvests
+  add column if not exists blind text,
+  add column if not exists shot_yards smallint;
