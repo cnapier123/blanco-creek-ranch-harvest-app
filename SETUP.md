@@ -1,0 +1,55 @@
+# Blanco Creek Ranch harvest log: setup guide
+
+Live app: https://blanco-creek-ranch-harvest.netlify.app
+Code: https://github.com/cnapier123/blanco-creek-ranch-harvest-app (pushing to main deploys automatically)
+
+The app is a website that installs like an app. One copy works on the shed tablet (Android), iPhones, and any computer.
+
+```
+deer-tracker/
+  app/                 the website (upload this folder to the host)
+    index.html, app.js, styles.css, config.js, sw.js, manifest.webmanifest, icons
+  supabase/schema.sql  database + security setup (paste into Supabase once)
+```
+
+## 1. Create the database (about 10 minutes)
+
+1. Sign up at https://supabase.com (free plan) and create a project, for example "blanco-creek". Save the database password somewhere safe.
+2. Open **SQL Editor > New query** and paste all of `supabase/schema.sql`.
+   - Before you click **Run**, change the two example emails near the top (`shed@example.com`, `dad@example.com`) to the real ones. The shed account can be any email you control, such as a Gmail you make for the ranch.
+3. **Authentication > Sign In / Providers**: turn **off** "Allow new users to sign up". Keep Email turned on.
+4. **Authentication > Users > Add user > Create new user**: create the shed account and your dad's account, each with a strong password, and tick "Auto confirm user".
+5. **Project Settings > API**: copy the **Project URL** and the **anon public** key into `app/config.js`.
+
+To add someone later, create their user (step 4) and add their email in **Table Editor > allowed_users**.
+To remove someone, delete their row in allowed_users. They lose access immediately.
+
+## 2. Put the website online (about 5 minutes)
+
+The easiest option is Netlify Drop:
+1. Go to https://app.netlify.com/drop and sign up (free).
+2. Drag the `app` folder onto the page. You get a link like `https://something.netlify.app`. You can rename the site in Site settings.
+3. To update the app later, drag the new `app` folder onto the site's **Deploys** page.
+
+GitHub Pages or Cloudflare Pages also work. The site must use https, or the offline mode won't turn on.
+
+## 3. Set up the devices
+
+- **Shed tablet (Android, Chrome):** open the link, go to **Setup**, and sign in with the shed account. Then use the Chrome menu and choose **Add to Home screen / Install app**. It stays signed in. In Setup, set the device name to "Skinning shed".
+- **iPhone (Safari):** open the link, tap Share, then **Add to Home Screen**, and sign in from the installed icon.
+- **Computer:** just open the link and sign in. The Records tab has **Download CSV** for Excel.
+
+## How security works
+
+- Without signing in, nobody can read or change anything, even with the link and the key in config.js.
+- Being signed in isn't enough by itself: the email also has to be in `allowed_users` (enforced by row-level security in the database).
+- Public sign-ups are off, so only you can create accounts.
+- Supabase encrypts data on its servers and in transit (https).
+- "Delete" in the app only hides a record. Every edit and delete also keeps the previous version in `harvest_history`.
+
+## Good to know
+
+- **No signal?** Entries save on the tablet and upload automatically when the signal returns. The pill at the top right shows "All synced" or how many entries are waiting.
+- **Free plan pause:** Supabase pauses a free project after about a week with no activity. In the off-season, open the dashboard and click **Restore**; no data is lost. Upgrade to Pro if you want it always on.
+- **Weights:** enter live or dressed weight. The other is estimated using the ratio in Setup (default 0.78). Once 5 or more animals of a species have both weights entered, the ranch's own average is used instead.
+- **Scores:** B&C is the typical whitetail method from the official form: spread credit plus both antlers, minus side-to-side differences and abnormal points. It's a green score, not an official entry. SCI needs only main beam length; tines and circumferences are optional extras, all added with no deductions.

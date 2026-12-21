@@ -1,0 +1,9 @@
+# Netlify publishes only the app/ folder; the database script and docs stay private in the repo.
+[build]
+  publish = "app"
+
+# Old links that ended in /app/ keep working.
+[[redirects]]
+  from = "/app/*"
+  to = "/:splat"
+  status = 301

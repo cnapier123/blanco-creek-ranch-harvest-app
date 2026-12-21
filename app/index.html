@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blanco Creek harvest log</title>
+<meta name="claude:search" content="A harvest log app for a deer ranch's skinning shed. People log each harvested animal with species, sex, age, live or dressed weight, lactation, pasture and date, and score whitetail bucks with the Boone and Crockett typical method or axis bucks with an SCI-style total. Records sync to a cloud database and a summary shows season totals, weights by age class and pre versus post rut weights. Big-button tablet form, like a game check station log.">
+<meta name="theme-color" content="#2a1c12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Blanco Creek Ranch</h1>
+    <span class="sub">Harvest log</span>
+  </div>
+  <button id="syncPill" class="pill" type="button">Saved on this device</button>
+</header>
+<nav class="tabs" id="tabs">
+  <a href="#log" data-v="log">Log animal</a>
+  <a href="#records" data-v="records">Records</a>
+  <a href="#summary" data-v="summary">Summary</a>
+  <a href="#setup" data-v="setup">Setup</a>
+</nav>
+<div id="demoNote" class="demo" hidden>Demo mode: entries stay on this device until the cloud database is connected in Setup.</div>
+
+<main>
+<!-- LOG -->
+<section id="v-log" class="view">
+  <form id="f" novalidate>
+    <div class="formhead">
+      <h2 id="formTitle">Log an animal</h2>
+      <button type="button" id="cancelEdit" class="ghost" hidden>Cancel edit</button>
+    </div>
+
+    <fieldset class="row">
+      <legend>Species</legend>
+      <div class="seg" id="g-species">
+        <label><input type="radio" name="species" id="sp-whitetail" value="whitetail"><span>Whitetail</span></label>
+        <label><input type="radio" name="species" id="sp-axis" value="axis"><span>Axis</span></label>
+        <label><input type="radio" name="species" id="sp-other" value="other"><span>Other</span></label>
+      </div>
+      <input id="species_other" class="txt" placeholder="Which species?" hidden>
+    </fieldset>
+
+    <fieldset class="row">
+      <legend>Sex</legend>
+      <div class="seg">
+        <label><input type="radio" name="sex" id="sx-buck" value="buck"><span>Buck</span></label>
+        <label><input type="radio" name="sex" id="sx-doe" value="doe"><span>Doe</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="row" id="lacRow" hidden>
+      <legend>Lactating?</legend>
+      <div class="seg">
+        <label><input type="radio" name="lactating" id="lac-yes" value="yes"><span>Yes</span></label>
+        <label><input type="radio" name="lactating" id="lac-no" value="no"><span>No</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="row">
+      <legend>Age (years)</legend>
+      <div class="seg wrap" id="ages"></div>
+    </fieldset>
+
+    <fieldset class="row">
+      <legend>Pasture</legend>
+      <div class="seg">
+        <label><input type="radio" name="pasture" id="pa-river" value="River"><span>River</span></label>
+        <label><input type="radio" name="pasture" id="pa-trophy" value="Trophy"><span>Trophy</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset class="row">
+      <legend>Weight (lb) <small>fill in either one</small></legend>
+      <div class="pair">
+        <label class="fld">Live
+          <input id="w_live" inputmode="decimal" autocomplete="off">
+          <span class="est" id="est_live"></span>
+        </label>
+        <label class="fld">Field dressed
+          <input id="w_dressed" inputmode="decimal" autocomplete="off">
+          <span class="est" id="est_dressed"></span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div class="pair">
+      <label class="fld">Date
+        <input type="date" id="harvest_date">
+        <span class="est" id="rutNote"></span>
+      </label>
+      <label class="fld"><span>Hunter</span>
+        <input id="hunter" autocomplete="off" list="hunterList">
+        <datalist id="hunterList"></datalist>
+      </label>
+    </div>
+
+    <details class="score" id="bcBox" hidden open>
+      <summary>Boone &amp; Crockett typical score <b id="bcLive">—</b></summary>
+      <p class="hint">Inches. Type decimals or eighths like <code>5 3/8</code>. Blank boxes count as zero. Green score, not an official B&amp;C entry.</p>
+      <div class="pair three">
+        <label class="fld">D. Inside spread<input id="bc_D" inputmode="text"></label>
+        <label class="fld">B. Tip to tip<input id="bc_B" inputmode="text"></label>
+        <label class="fld">C. Greatest spread<input id="bc_C" inputmode="text"></label>
+      </div>
+      <div class="scroll"><table class="meas" id="bcTable"></table></div>
+      <div class="totals" id="bcTotals"></div>
+    </details>
+
+    <details class="score" id="sciBox" hidden open>
+      <summary>SCI score <b id="sciLive">—</b></summary>
+      <p class="hint">Inches. Main beam length is all you need. Measurements add together with no deductions.</p>
+      <div class="scroll"><table class="meas" id="sciTable"></table></div>
+      <details class="more" id="sciMore">
+        <summary>Add more measurements (optional)</summary>
+        <div class="scroll"><table class="meas" id="sciTable2"></table></div>
+      </details>
+    </details>
+
+    <label class="fld"><span>Notes <small>(optional)</small></span>
+      <textarea id="notes" rows="2"></textarea>
+    </label>
+
+    <p class="err" id="formErr" role="alert"></p>
+    <div class="actions">
+      <button type="submit" class="go" id="saveBtn">Save animal</button>
+      <button type="button" class="danger" id="delBtn" hidden>Delete</button>
+    </div>
+  </form>
+  <div class="toast" id="toast" role="status"></div>
+</section>
+
+<!-- RECORDS -->
+<section id="v-records" class="view" hidden>
+  <div class="filters">
+    <label class="fld">Season<select id="r_season"></select></label>
+    <label class="fld">Species<select id="r_species"><option value="">All</option><option value="whitetail">Whitetail</option><option value="axis">Axis</option><option value="other">Other</option></select></label>
+    <label class="fld">Pasture<select id="r_pasture"><option value="">All</option><option>River</option><option>Trophy</option></select></label>
+    <label class="fld">Search<input id="r_q" placeholder="Hunter or notes"></label>
+  </div>
+  <div class="bar">
+    <span id="r_count"></span>
+    <span class="grow"></span>
+    <button type="button" class="ghost" id="copyCsv">Copy CSV</button>
+    <button type="button" class="ghost" id="dlCsv">Download CSV</button>
+  </div>
+  <table class="stack list" id="list">
+    <thead><tr><th>Date</th><th>Animal</th><th>Age</th><th>Dressed lb</th><th>Live lb</th><th>Pasture</th><th>Score</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty" id="r_empty" hidden>No animals logged for this filter yet.</p>
+</section>
+
+<!-- SUMMARY -->
+<section id="v-summary" class="view" hidden>
+  <div class="filters">
+    <label class="fld">Season<select id="s_season"></select></label>
+  </div>
+  <div id="sumBody"></div>
+</section>
+
+<!-- SETUP -->
+<section id="v-setup" class="view" hidden>
+  <div class="card">
+    <h2>Cloud sign-in</h2>
+    <p id="cloudState">Checking…</p>
+    <form id="loginForm" class="pair end" hidden>
+      <label class="fld">Email<input type="email" id="lg_email" autocomplete="username"></label>
+      <label class="fld">Password<input type="password" id="lg_password" autocomplete="current-password"></label>
+      <button type="submit" class="go">Sign in</button>
+    </form>
+    <div class="bar" id="signedInBar" hidden>
+      <span id="whoami"></span><span class="grow"></span>
+      <button type="button" class="ghost" id="syncNow">Sync now</button>
+      <button type="button" class="ghost" id="signOut">Sign out</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Weight conversion</h2>
+    <p>When only one weight is entered, the other is estimated with a dressed-to-live ratio. Once 5 or more animals of a species have both weights entered, the ranch's own average for that species is used.</p>
+    <div class="pair">
+      <label class="fld">Default ratio (dressed ÷ live)<input id="st_ratio" inputmode="decimal"></label>
+      <label class="fld chk"><input type="checkbox" id="st_ranch"> Use ranch average when available</label>
+    </div>
+    <p class="hint" id="ratioNow"></p>
+  </div>
+
+  <div class="card">
+    <h2>Rut dates</h2>
+    <p>Animals taken before the peak rut date count as pre-rut and the rest as post-rut, for the weight comparison in Summary.</p>
+    <div class="pair">
+      <label class="fld">Whitetail peak rut (month-day)<input id="st_rut_wt" placeholder="11-15"></label>
+      <label class="fld">Axis peak rut (month-day)<input id="st_rut_ax" placeholder="06-15"></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>This device</h2>
+    <label class="fld">Device name, saved with each entry<input id="st_device"></label>
+    <button type="button" class="go" id="saveSettings">Save setup</button>
+  </div>
+</section>
+</main>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

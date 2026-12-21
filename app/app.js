@@ -1,0 +1,449 @@
+/* Blanco Creek Ranch harvest log
+   Saves every entry on the device first, then syncs to Supabase when signed in and online. */
+{
+const CFG = window.BCR_CONFIG || {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1' };
+
+const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
+const AGES = ['0.5', '1.5', '2.5', '3.5', '4.5', '5.5', '6.5', '7.5+'];
+const BC_ROWS = [['F','F. Main beam'],['G1','G-1'],['G2','G-2'],['G3','G-3'],['G4','G-4'],['G5','G-5'],['G6','G-6'],['G7','G-7'],['H1','H-1'],['H2','H-2'],['H3','H-3'],['H4','H-4'],['E','E. Abnormal pts'],['A','A. No. of points']];
+const SCI_ROWS = [['MB','Main beam'],['P1','Brow tine'],['P2','2nd tine'],['P3','Other point'],['C1','Circ. C-1'],['C2','Circ. C-2'],['C3','Circ. C-3'],['C4','Circ. C-4']];
+const DEFAULTS = { ratio: 0.78, useRanch: true, rutWt: '11-15', rutAx: '06-15', device: 'Skinning shed' };
+
+let records = LS.get(K.rec, {});
+let outbox = LS.get(K.out, []);
+let settings = Object.assign({}, DEFAULTS, LS.get(K.set, {}));
+let editing = null;
+let sb = null, user = null, syncing = false, syncErr = '';
+
+/* ---------- helpers ---------- */
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c === 'x' ? r : (r&3|8)).toString(16); }));
+const persist = () => { LS.set(K.rec, records); LS.set(K.out, outbox); };
+const live = () => Object.values(records).filter(r => !r.deleted);
+const round1 = x => Math.round(x * 10) / 10;
+
+// Inches: "5", "5.25", "5 3/8", "5-3/8", "3/8"
+function parseIn(s) {
+  s = String(s ?? '').trim().replace(/["”]/g, '');
+  if (!s) return null;
+  let t = 0;
+  for (const p of s.split(/[\s-]+/)) {
+    if (!p) continue;
+    const f = p.match(/^(\d+)\/(\d+)$/);
+    if (f) { if (+f[2] === 0) return NaN; t += f[1] / f[2]; }
+    else if (/^\d*\.?\d+$/.test(p)) t += parseFloat(p);
+    else return NaN;
+  }
+  return t;
+}
+const nz = s => { const x = parseIn(s); return Number.isFinite(x) ? x : 0; };
+function eighths(x) {
+  if (x == null || !Number.isFinite(x)) return '—';
+  let w = Math.floor(x), e = Math.round((x - w) * 8);
+  if (e === 8) { w++; e = 0; }
+  return e ? `${w} ${e}/8` : `${w}`;
+}
+
+function bcScore(m) {
+  if (!m) return null;
+  let c1 = 0, c2 = 0, c3 = 0, any = false;
+  for (const [k] of BC_ROWS) {
+    if (k === 'E' || k === 'A') continue;
+    const r = nz(m['R_' + k]), l = nz(m['L_' + k]);
+    c1 += r; c2 += l; c3 += Math.abs(r - l);
+    if (r || l) any = true;
+  }
+  const D = nz(m.D);
+  const longer = Math.max(nz(m.R_F), nz(m.L_F));
+  const sc = longer ? Math.min(D, longer) : D;
+  c3 += nz(m.R_E) + nz(m.L_E);
+  if (!any && !D) return null;
+  const gross = sc + c1 + c2;
+  return { sc, c1, c2, c3, gross, net: gross - c3 };
+}
+function sciScore(m) {
+  if (!m) return null;
+  let t = 0, any = false;
+  for (const [k] of SCI_ROWS) for (const s of ['R_', 'L_']) { const v = nz(m[s + k]); t += v; if (v) any = true; }
+  return any ? t : null;
+}
+
+function ratioFor(species) {
+  const pairs = live().filter(r => r.species === species && r.weight_live > 0 && r.weight_dressed > 0 && !r.weight_estimated);
+  if (settings.useRanch && pairs.length >= 5) return { r: pairs.reduce((a, r) => a + r.weight_dressed / r.weight_live, 0) / pairs.length, n: pairs.length };
+  return { r: +settings.ratio || DEFAULTS.ratio, n: 0 };
+}
+
+function seasonOf(date) {
+  const [y, m] = date.split('-').map(Number);
+  const s = m >= 7 ? y : y - 1;
+  return `${s}–${String((s + 1) % 100).padStart(2, '0')}`;
+}
+function rutPhase(r) {
+  const md = r.species === 'whitetail' ? settings.rutWt : r.species === 'axis' ? settings.rutAx : null;
+  if (!md || !/^\d{1,2}-\d{1,2}$/.test(md) || !r.harvest_date) return null;
+  const [mm, dd] = md.split('-').map(Number);
+  const [y, m, d] = r.harvest_date.split('-').map(Number);
+  const t = Date.UTC(y, m - 1, d);
+  let best = null;
+  for (const yy of [y - 1, y, y + 1]) { const p = Date.UTC(yy, mm - 1, dd); if (best == null || Math.abs(p - t) < Math.abs(best - t)) best = p; }
+  return t < best ? 'pre' : 'post';
+}
+const animalLabel = r => `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
+
+/* ---------- views ---------- */
+const VIEWS = ['log', 'records', 'summary', 'setup'];
+function route() {
+  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'log';
+  for (const x of VIEWS) $('v-' + x).hidden = x !== v;
+  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === v);
+  if (v === 'records') renderList();
+  if (v === 'summary') renderSummary();
+  if (v === 'setup') renderSetup();
+}
+addEventListener('hashchange', route);
+
+/* ---------- form ---------- */
+$('ages').innerHTML = AGES.map((a, i) => `<label><input type="radio" name="age" id="age-${i}" value="${a}"><span>${a}</span></label>`).join('');
+
+function measTable(rows, prefix, withDiff) {
+  return `<thead><tr><th></th><th>Right</th><th>Left</th>${withDiff ? '<th>Diff</th>' : ''}</tr></thead><tbody>` +
+    rows.map(([k, l]) => `<tr><td>${l}</td><td><input id="${prefix}_R_${k}" inputmode="text" aria-label="${l} right"></td><td><input id="${prefix}_L_${k}" inputmode="text" aria-label="${l} left"></td>${withDiff ? `<td class="diff" id="${prefix}_d_${k}"></td>` : ''}</tr>`).join('') + '</tbody>';
+}
+$('bcTable').innerHTML = measTable(BC_ROWS, 'bc', true);
+$('sciTable').innerHTML = measTable(SCI_ROWS.slice(0, 1), 'sci', false);
+$('sciTable2').innerHTML = measTable(SCI_ROWS.slice(1), 'sci', false);
+
+const radio = name => document.querySelector(`input[name=${name}]:checked`)?.value || '';
+const setRadio = (name, val) => { for (const e of document.querySelectorAll(`input[name=${name}]`)) e.checked = e.value === val; };
+
+function readBC() {
+  const m = { D: $('bc_D').value, B: $('bc_B').value, C: $('bc_C').value };
+  for (const [k] of BC_ROWS) { m['R_' + k] = $('bc_R_' + k).value; m['L_' + k] = $('bc_L_' + k).value; }
+  return m;
+}
+function readSCI() {
+  const m = {};
+  for (const [k] of SCI_ROWS) { m['R_' + k] = $('sci_R_' + k).value; m['L_' + k] = $('sci_L_' + k).value; }
+  return m;
+}
+
+function refreshForm() {
+  const sp = radio('species'), sx = radio('sex');
+  $('species_other').hidden = sp !== 'other';
+  $('lacRow').hidden = sx !== 'doe';
+  $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
+  $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
+
+  // weights
+  const { r, n } = ratioFor(sp || 'whitetail');
+  const wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
+  const src = n ? `ranch average of ${n}` : 'default ratio';
+  $('est_live').textContent = !wl && wd > 0 ? `≈ ${Math.round(wd / r)} lb estimated (${src})` : '';
+  $('est_dressed').textContent = !wd && wl > 0 ? `≈ ${Math.round(wl * r)} lb estimated (${src})` : '';
+
+  // rut
+  const ph = rutPhase({ species: sp, harvest_date: $('harvest_date').value });
+  $('rutNote').textContent = ph ? (ph === 'pre' ? 'Pre-rut' : 'Post-rut') : '';
+
+  // B&C
+  const bc = bcScore(readBC());
+  for (const [k] of BC_ROWS) {
+    if (k === 'A') { $('bc_d_A').textContent = ''; continue; }
+    const a = parseIn($('bc_R_' + k).value), b = parseIn($('bc_L_' + k).value);
+    $('bc_d_' + k).textContent = k === 'E' ? '' : (a != null || b != null) ? eighths(Math.abs(nz($('bc_R_' + k).value) - nz($('bc_L_' + k).value))) : '';
+    for (const [id, v] of [['bc_R_' + k, a], ['bc_L_' + k, b]]) $(id).style.borderColor = Number.isNaN(v) ? 'var(--bad)' : '';
+  }
+  $('bcLive').textContent = bc ? eighths(bc.net) : '—';
+  $('bcTotals').innerHTML = bc ? [['Spread credit', bc.sc], ['Right (col 1)', bc.c1], ['Left (col 2)', bc.c2], ['Gross', bc.gross], ['Deductions (col 3)', bc.c3], ['Net typical', bc.net, 'net']]
+    .map(([l, v, c]) => `<div class="${c || ''}"><span>${l}</span><b>${eighths(v)}</b></div>`).join('') : '';
+  // SCI
+  const s = sciScore(readSCI());
+  $('sciLive').textContent = s != null ? eighths(s) : '—';
+}
+$('f').addEventListener('input', refreshForm);
+$('f').addEventListener('change', refreshForm);
+
+function resetForm() {
+  editing = null;
+  $('f').reset();
+  $('sciMore').open = false;
+  $('harvest_date').value = today();
+  $('formTitle').textContent = 'Log an animal';
+  $('cancelEdit').hidden = true;
+  $('delBtn').hidden = true;
+  $('delBtn').classList.remove('arm');
+  $('saveBtn').textContent = 'Save animal';
+  $('formErr').textContent = '';
+  $('hunterList').innerHTML = [...new Set(live().map(r => r.hunter).filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
+  refreshForm();
+}
+$('cancelEdit').addEventListener('click', resetForm);
+
+function loadIntoForm(r) {
+  resetForm();
+  editing = r.id;
+  setRadio('species', r.species); $('species_other').value = r.species_other || '';
+  setRadio('sex', r.sex); setRadio('age', r.age); setRadio('pasture', r.pasture);
+  setRadio('lactating', r.lactating == null ? '' : r.lactating ? 'yes' : 'no');
+  $('w_live').value = r.weight_estimated === 'live' ? '' : (r.weight_live ?? '');
+  $('w_dressed').value = r.weight_estimated === 'dressed' ? '' : (r.weight_dressed ?? '');
+  $('harvest_date').value = r.harvest_date || today();
+  $('hunter').value = r.hunter || ''; $('notes').value = r.notes || '';
+  const bc = r.bc || {}, sci = r.sci || {};
+  for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
+  for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
+  for (const [k] of SCI_ROWS) { $('sci_R_' + k).value = sci['R_' + k] || ''; $('sci_L_' + k).value = sci['L_' + k] || ''; }
+  $('sciMore').open = SCI_ROWS.slice(1).some(([k]) => sci['R_' + k] || sci['L_' + k]);
+  $('formTitle').textContent = 'Edit animal';
+  $('cancelEdit').hidden = false; $('delBtn').hidden = false;
+  $('saveBtn').textContent = 'Save changes';
+  refreshForm();
+  location.hash = '#log';
+  scrollTo(0, 0);
+}
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
+
+$('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const sp = radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
+  const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter'].filter(Boolean);
+  let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
+  if ($('w_live').value && !(wl > 0)) miss.push('a valid live weight');
+  if ($('w_dressed').value && !(wd > 0)) miss.push('a valid dressed weight');
+  const bad = [...document.querySelectorAll('.meas input')].some(i => !i.closest('[hidden]') && Number.isNaN(parseIn(i.value)));
+  if (bad) miss.push('measurements as numbers (like 5 3/8)');
+  if (miss.length) { $('formErr').textContent = 'Please add ' + miss.join(', ') + '.'; return; }
+  $('formErr').textContent = '';
+
+  const { r } = ratioFor(sp);
+  let est = null;
+  if (wl > 0 && !(wd > 0)) { wd = round1(wl * r); est = 'dressed'; }
+  else if (wd > 0 && !(wl > 0)) { wl = round1(wd / r); est = 'live'; }
+  const isBCBuck = sp === 'whitetail' && sx === 'buck', isSCIBuck = sp === 'axis' && sx === 'buck';
+  const bcM = isBCBuck ? readBC() : null, bc = bcScore(bcM);
+  const sciM = isSCIBuck ? readSCI() : null, sci = sciScore(sciM);
+  const now = new Date().toISOString();
+  const prev = editing ? records[editing] : null;
+  const rec = {
+    id: editing || uuid(),
+    harvest_date: date, species: sp, species_other: sp === 'other' ? $('species_other').value.trim() : null,
+    sex: sx, age: radio('age') || null, pasture: pa,
+    lactating: sx === 'doe' ? (radio('lactating') === 'yes' ? true : radio('lactating') === 'no' ? false : null) : null,
+    weight_live: wl > 0 ? wl : null, weight_dressed: wd > 0 ? wd : null, weight_estimated: est,
+    hunter: $('hunter').value.trim() || null, notes: $('notes').value.trim() || null,
+    bc: bc ? bcM : null, bc_gross: bc ? round3(bc.gross) : null, bc_net: bc ? round3(bc.net) : null,
+    sci: sci != null ? sciM : null, sci_score: sci != null ? round3(sci) : null,
+    entered_by: prev?.entered_by || settings.device, created_at: prev?.created_at || now, updated_at: now, deleted: false
+  };
+  records[rec.id] = rec;
+  if (!outbox.includes(rec.id)) outbox.push(rec.id);
+  persist();
+  toast(editing ? 'Changes saved' : `Saved: ${animalLabel(rec)}, ${rec.weight_dressed ?? '—'} lb dressed`);
+  resetForm();
+  sync();
+});
+function round3(x) { return Math.round(x * 1000) / 1000; }
+
+$('delBtn').addEventListener('click', () => {
+  const b = $('delBtn');
+  if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Tap again to delete'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Delete'; }, 4000); return; }
+  const r = records[editing]; if (!r) return;
+  r.deleted = true; r.updated_at = new Date().toISOString();
+  if (!outbox.includes(r.id)) outbox.push(r.id);
+  persist(); toast('Record deleted'); b.textContent = 'Delete'; resetForm(); sync();
+});
+
+/* ---------- records ---------- */
+function seasons() {
+  const s = [...new Set(live().map(r => seasonOf(r.harvest_date)))];
+  const cur = seasonOf(today());
+  if (!s.includes(cur)) s.push(cur);
+  return s.sort().reverse();
+}
+function fillSeason(sel, withAll) {
+  const v = sel.value;
+  sel.innerHTML = (withAll ? '<option value="">All seasons</option>' : '') + seasons().map(s => `<option>${s}</option>`).join('');
+  if ([...sel.options].some(o => o.value === v)) sel.value = v;
+}
+function filtered() {
+  const se = $('r_season').value, sp = $('r_species').value, pa = $('r_pasture').value, q = $('r_q').value.trim().toLowerCase();
+  return live().filter(r => (!se || seasonOf(r.harvest_date) === se) && (!sp || r.species === sp) && (!pa || r.pasture === pa) &&
+    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''}`.toLowerCase().includes(q)))
+    .sort((a, b) => b.harvest_date.localeCompare(a.harvest_date) || b.created_at.localeCompare(a.created_at));
+}
+const scoreText = r => r.bc_net != null ? `B&C ${eighths(r.bc_net)}` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
+const wTxt = (r, k) => r[k] == null ? '' : `${Math.round(r[k])}${r.weight_estimated === k.replace('weight_', '') ? ' (est)' : ''}`;
+function renderList() {
+  fillSeason($('r_season'), true);
+  const rows = filtered();
+  $('r_count').textContent = `${rows.length} animal${rows.length === 1 ? '' : 's'}`;
+  $('r_empty').hidden = rows.length > 0;
+  $('list').querySelector('tbody').innerHTML = rows.map(r => `<tr>
+    <td>${esc(r.harvest_date)}</td>
+    <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}</td>
+    <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
+    <td>${esc(r.pasture)}</td><td>${esc(scoreText(r))}</td>
+    <td><button type="button" class="ghost edit" data-id="${esc(r.id)}">Edit</button></td></tr>`).join('');
+}
+for (const id of ['r_season', 'r_species', 'r_pasture', 'r_q']) $(id).addEventListener('input', renderList);
+$('list').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
+
+const COLS = ['harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'hunter', 'notes', 'entered_by'];
+function csv() {
+  const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  return [COLS.concat('rut').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '').join(','))].join('\n');
+}
+$('copyCsv').addEventListener('click', async () => { try { await navigator.clipboard.writeText(csv()); toast('CSV copied'); } catch { toast('Copy was blocked on this device'); } });
+$('dlCsv').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv()], { type: 'text/csv' }));
+  a.download = `harvest-${$('r_season').value || 'all'}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+});
+addEventListener('claude:export', e => e.detail?.setRows?.('#list', filtered().map(r => ({ Date: r.harvest_date, Animal: animalLabel(r), Age: r.age || '', 'Dressed lb': wTxt(r, 'weight_dressed'), 'Live lb': wTxt(r, 'weight_live'), Pasture: r.pasture, Lactating: r.lactating ? 'yes' : '', Score: scoreText(r), Hunter: r.hunter || '', Notes: r.notes || '' }))));
+
+/* ---------- summary ---------- */
+const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+function bars(items, unit) {
+  const max = Math.max(1, ...items.map(i => i.v || 0));
+  return `<div class="bars">${items.map(i => `<div class="brow"><span>${esc(i.l)}</span><div class="t"><div class="f ${i.alt ? 'alt' : ''}" style="width:${i.v ? (i.v / max * 100).toFixed(1) : 0}%"></div></div><em>${i.v == null ? '—' : Math.round(i.v) + unit}${i.n != null ? ` <span class="muted">(${i.n})</span>` : ''}</em></div>`).join('')}</div>`;
+}
+function renderSummary() {
+  fillSeason($('s_season'), false);
+  const se = $('s_season').value;
+  const rs = live().filter(r => seasonOf(r.harvest_date) === se);
+  if (!rs.length) { $('sumBody').innerHTML = `<p class="empty">Nothing logged for ${esc(se)} yet.</p>`; return; }
+  const cnt = f => rs.filter(f).length;
+  const does = rs.filter(r => r.sex === 'doe');
+  const lacN = does.filter(r => r.lactating != null);
+  const kp = [
+    [rs.length, 'animals'],
+    [cnt(r => r.species === 'whitetail' && r.sex === 'buck'), 'whitetail bucks'],
+    [cnt(r => r.species === 'whitetail' && r.sex === 'doe'), 'whitetail does'],
+    [cnt(r => r.species === 'axis'), 'axis'],
+    [lacN.length ? Math.round(lacN.filter(r => r.lactating).length / lacN.length * 100) + '%' : '—', 'of does lactating']
+  ];
+  const ageBars = (sp, sx) => AGES.map(a => { const w = rs.filter(r => r.species === sp && r.sex === sx && r.age === a && r.weight_dressed).map(r => r.weight_dressed); return { l: a, v: avg(w), n: w.length || null }; }).filter(i => i.n);
+  const rutBars = sp => ['buck', 'doe'].flatMap(sx => ['pre', 'post'].map(p => { const w = rs.filter(r => r.species === sp && r.sex === sx && rutPhase(r) === p && r.weight_dressed).map(r => r.weight_dressed); return { l: `${sx === 'buck' ? 'Bucks' : 'Does'} ${p}`, v: avg(w), n: w.length, alt: p === 'post' }; })).filter(i => i.n);
+  const pastures = ['River', 'Trophy'].map(p => ({ l: p, v: cnt(r => r.pasture === p), n: null }));
+  const top = (k, lbl) => rs.filter(r => r[k] != null).sort((a, b) => b[k] - a[k]).slice(0, 5).map(r => `<li><b>${eighths(r[k])}</b> ${esc(lbl)}, ${esc(r.age || '?')} yrs, ${esc(r.pasture)}, ${esc(r.harvest_date)}${r.hunter ? ', ' + esc(r.hunter) : ''}</li>`).join('');
+  const card = (t, body) => body ? `<div class="card"><h3>${t}</h3>${body}</div>` : '';
+  const wtB = ageBars('whitetail', 'buck'), wtD = ageBars('whitetail', 'doe'), rutW = rutBars('whitetail'), rutA = rutBars('axis');
+  const tB = top('bc_net', 'B&C'), tS = top('sci_score', 'SCI');
+  $('sumBody').innerHTML = `<div class="kpis">${kp.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+  <div class="sgrid">
+    ${card('Whitetail buck dressed weight by age', wtB.length && bars(wtB, ' lb'))}
+    ${card('Whitetail doe dressed weight by age', wtD.length && bars(wtD, ' lb'))}
+    ${card(`Whitetail weight, pre vs post rut (peak ${esc(settings.rutWt)})`, rutW.length && bars(rutW, ' lb'))}
+    ${card(`Axis weight, pre vs post rut (peak ${esc(settings.rutAx)})`, rutA.length && bars(rutA, ' lb'))}
+    ${card('Animals by pasture', bars(pastures, ''))}
+    ${card('Top B&C whitetail bucks (net typical)', tB && `<ol class="top5">${tB}</ol>`)}
+    ${card('Top SCI axis bucks', tS && `<ol class="top5">${tS}</ol>`)}
+  </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
+}
+$('s_season').addEventListener('input', renderSummary);
+
+/* ---------- setup ---------- */
+function renderSetup() {
+  $('st_ratio').value = settings.ratio; $('st_ranch').checked = !!settings.useRanch;
+  $('st_rut_wt').value = settings.rutWt; $('st_rut_ax').value = settings.rutAx; $('st_device').value = settings.device;
+  $('ratioNow').textContent = ['whitetail', 'axis'].map(s => { const { r, n } = ratioFor(s); return `${SPECIES[s]}: ${r.toFixed(2)} (${n ? 'ranch average of ' + n : 'default'})`; }).join(' · ');
+  renderCloud();
+}
+$('saveSettings').addEventListener('click', () => {
+  const r = parseFloat($('st_ratio').value);
+  const md = v => /^\d{1,2}-\d{1,2}$/.test(v.trim()) ? v.trim() : null;
+  settings = { ratio: r > 0.4 && r < 1 ? r : DEFAULTS.ratio, useRanch: $('st_ranch').checked, rutWt: md($('st_rut_wt').value) || DEFAULTS.rutWt, rutAx: md($('st_rut_ax').value) || DEFAULTS.rutAx, device: $('st_device').value.trim() || DEFAULTS.device };
+  LS.set(K.set, settings); renderSetup(); toast('Setup saved on this device');
+});
+
+/* ---------- cloud sync ---------- */
+const cloudConfigured = () => !!(CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase);
+function pill() {
+  const p = $('syncPill'); p.className = 'pill';
+  if (!cloudConfigured()) { p.textContent = 'Demo: this device only'; return; }
+  if (!user) { p.textContent = 'Sign in to sync'; p.classList.add('warn'); return; }
+  if (syncErr) { p.textContent = 'Sync problem'; p.classList.add('bad'); return; }
+  if (outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Syncing…' : `${outbox.length} waiting to sync`) : `Offline: ${outbox.length} waiting`; p.classList.add('warn'); return; }
+  p.textContent = 'All synced'; p.classList.add('ok');
+}
+function renderCloud() {
+  pill();
+  $('demoNote').hidden = cloudConfigured();
+  if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; return; }
+  $('loginForm').hidden = !!user; $('signedInBar').hidden = !user;
+  $('cloudState').textContent = user ? (syncErr ? `Last sync failed: ${syncErr}` : 'Signed in. Entries sync automatically.') : 'Sign in with the ranch account to sync entries.';
+  $('whoami').textContent = user ? user.email : '';
+}
+$('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
+
+const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
+const fromRow = row => Object.assign({}, row, { weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
+
+async function sync() {
+  pill();
+  if (!sb || !user || syncing || !navigator.onLine) return;
+  syncing = true; pill();
+  try {
+    const ids = [...new Set(outbox)];
+    if (ids.length) {
+      const rows = ids.map(id => records[id]).filter(Boolean).map(toRow);
+      const { error } = await sb.from('harvests').upsert(rows);
+      if (error) throw error;
+      outbox = outbox.filter(i => !ids.includes(i));
+      persist();
+    }
+    let since = LS.get(K.pull, '1970-01-01T00:00:00Z');
+    for (;;) {
+      const { data, error } = await sb.from('harvests').select('*').gt('updated_at', since).order('updated_at').limit(500);
+      if (error) throw error;
+      for (const row of data) if (!outbox.includes(row.id)) records[row.id] = fromRow(row);
+      if (data.length) { since = data[data.length - 1].updated_at; LS.set(K.pull, since); }
+      if (data.length < 500) break;
+    }
+    persist();
+    syncErr = '';
+  } catch (e) { syncErr = e.message || String(e); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); }
+}
+
+function initCloud() {
+  if (!cloudConfigured()) { renderCloud(); return; }
+  sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; renderCloud(); sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; renderCloud(); if (user && user.id !== was) sync(); });
+  addEventListener('online', sync);
+  addEventListener('focus', sync);
+  setInterval(sync, 60000);
+}
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!sb) return;
+  $('cloudState').textContent = 'Signing in…';
+  const { error } = await sb.auth.signInWithPassword({ email: $('lg_email').value.trim(), password: $('lg_password').value });
+  $('lg_password').value = '';
+  if (error) $('cloudState').textContent = `Sign-in failed: ${error.message}`;
+});
+$('signOut').addEventListener('click', async () => {
+  if (outbox.length && !$('signOut').classList.contains('arm')) { $('signOut').classList.add('arm', 'danger'); $('signOut').textContent = `${outbox.length} unsynced. Tap again to sign out`; return; }
+  $('signOut').classList.remove('arm', 'danger'); $('signOut').textContent = 'Sign out';
+  await sb?.auth.signOut();
+});
+$('syncNow').addEventListener('click', sync);
+addEventListener('offline', pill);
+
+/* ---------- start ---------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
+resetForm();
+route();
+initCloud();
+}
