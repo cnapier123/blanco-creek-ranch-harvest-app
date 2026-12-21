@@ -424,18 +424,31 @@ function applyHunter() {
 }
 $('hunter').addEventListener('change', applyHunter);
 const SP_CODE = { whitetail: 'WT', axis: 'Axis' };
-// Blind quick picks: blinds already used in the chosen pasture, most used first.
+// Blind buttons: the ranch's numbered blinds for the chosen pasture (from the ranch map),
+// plus any other blind names already used there.
+const BLINDS = { River: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '15', '16'], Trophy: ['12', '13', '14'] };
+const pastureOfBlind = b => Object.keys(BLINDS).find(p => BLINDS[p].includes(String(b).trim()));
 function blindsFor(pa) {
-  const n = {};
-  for (const r of live()) if (r.blind && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
-  return Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b, undefined, { numeric: true }));
+  const fixed = pa ? BLINDS[pa] || [] : [...BLINDS.River, ...BLINDS.Trophy].sort((a, b) => a - b);
+  const all = Object.values(BLINDS).flat(), n = {};
+  for (const r of live()) if (r.blind && !all.includes(r.blind) && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
+  return [...fixed, ...Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b, undefined, { numeric: true })).slice(0, 4)];
 }
 function renderBlinds() {
-  const list = blindsFor(radio('pasture'));
+  const pa = radio('pasture'), list = blindsFor(pa), cur = $('blind').value.trim();
   $('blindList').innerHTML = list.map(b => `<option value="${esc(b)}">`).join('');
-  $('blindChips').innerHTML = list.slice(0, 8).map(b => `<button type="button" class="chip${$('blind').value === b ? ' on' : ''}" data-b="${esc(b)}">${esc(b)}</button>`).join('');
+  $('blindChips').innerHTML = (pa ? '' : '<small class="muted">Pick a pasture to narrow these down.</small> ') +
+    list.map(b => `<button type="button" class="chip${cur === b ? ' on' : ''}" data-b="${esc(b)}">${esc(b)}</button>`).join('');
+  const other = cur && pa && pastureOfBlind(cur) && pastureOfBlind(cur) !== pa;
+  $('blindNote').hidden = !other;
+  if (other) $('blindNote').textContent = `Blind ${cur} is in the ${pastureOfBlind(cur)} pasture.`;
 }
-$('blindChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; $('blind').value = b.dataset.b; renderBlinds(); });
+$('blindChips').addEventListener('click', e => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  $('blind').value = $('blind').value.trim() === b.dataset.b ? '' : b.dataset.b;
+  if (!radio('pasture') && pastureOfBlind(b.dataset.b) && $('blind').value) setRadio('pasture', pastureOfBlind(b.dataset.b));
+  refreshForm();
+});
 function renderTpwd() {
   fillSeason($('t_season'), false);
   const se = $('t_season').value, pa = $('t_pasture').value;
