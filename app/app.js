@@ -190,6 +190,7 @@ function resetForm() {
   $('delBtn').classList.remove('arm');
   $('saveBtn').textContent = 'Save animal';
   $('formErr').textContent = ''; $('hunterNote').textContent = '';
+  autoFilled = { lic: null, addr: null };
   $('hunterList').innerHTML = [...new Set(live().map(r => r.hunter).filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
   refreshForm();
 }
@@ -384,14 +385,19 @@ function hunterInfo(name) {
   if (!n) return null;
   return live().filter(r => (r.hunter || '').toLowerCase() === n && (r.hunter_license || r.hunter_address)).sort((a, b) => b.harvest_date.localeCompare(a.harvest_date))[0] || null;
 }
-$('hunter').addEventListener('change', () => {
+// Autofill license and address from the hunter's last record. Values that were filled in
+// automatically are replaced when the hunter changes; anything typed by hand is kept.
+let autoFilled = { lic: null, addr: null };
+function applyHunter() {
   const h = hunterInfo($('hunter').value);
-  if (!h) { $('hunterNote').textContent = ''; return; }
+  const lic = $('hunter_license'), addr = $('hunter_address');
+  const replaceable = (el, prev) => !el.value.trim() || (prev != null && el.value === prev);
   let filled = false;
-  if (!$('hunter_license').value.trim() && h.hunter_license) { $('hunter_license').value = h.hunter_license; filled = true; }
-  if (!$('hunter_address').value.trim() && h.hunter_address) { $('hunter_address').value = h.hunter_address; filled = true; }
+  if (replaceable(lic, autoFilled.lic)) { lic.value = h?.hunter_license || ''; autoFilled.lic = lic.value || null; filled ||= !!h?.hunter_license; }
+  if (replaceable(addr, autoFilled.addr)) { addr.value = h?.hunter_address || ''; autoFilled.addr = addr.value || null; filled ||= !!h?.hunter_address; }
   $('hunterNote').textContent = filled ? `License and address filled in from ${h.harvest_date}` : '';
-});
+}
+$('hunter').addEventListener('change', applyHunter);
 const SP_CODE = { whitetail: 'WT', axis: 'Axis' };
 function renderTpwd() {
   fillSeason($('t_season'), false);
