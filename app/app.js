@@ -129,6 +129,9 @@ $('sciTable2').innerHTML = measTable(SCI_ROWS.slice(1), 'sci', false);
 const radio = name => document.querySelector(`input[name=${name}]:checked`)?.value || '';
 const setRadio = (name, val) => { for (const e of document.querySelectorAll(`input[name=${name}]`)) e.checked = e.value === val; };
 
+// A whitetail buck needs its B&C score, except older records saved without one (they can still be edited).
+const bcRequired = () => radio('species') === 'whitetail' && radio('sex') === 'buck' && !(editing && records[editing] && !records[editing].bc);
+let bcReqWas = false;
 function readBC() {
   const m = { D: $('bc_D').value, B: $('bc_B').value, C: $('bc_C').value };
   for (const [k] of BC_ROWS) { m['R_' + k] = $('bc_R_' + k).value; m['L_' + k] = $('bc_L_' + k).value; }
@@ -153,6 +156,10 @@ function refreshForm() {
   $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
   $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
+  const req = bcRequired();
+  $('bcHead').innerHTML = req ? 'B&amp;C score <small class="req">(required)</small>' : 'Add B&amp;C score <small>(optional)</small>';
+  if (req && !bcReqWas) $('bcBox').open = true;
+  bcReqWas = req;
 
   // weights
   const { r, n } = ratioFor(sp || 'whitetail');
@@ -190,7 +197,7 @@ function resetForm() {
   editing = null;
   draftId = uuid(); formPhotos = []; photoWarned = false;
   $('f').reset();
-  $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false;
+  $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
   $('harvest_date').value = today();
   $('tag_no').value = nextTag() || '';
   $('formTitle').textContent = 'Log an animal';
@@ -222,7 +229,7 @@ function loadIntoForm(r) {
   $('shot_time').value = r.shot_time ? r.shot_time.slice(0, 5) : ''; setRadio('weapon', r.weapon || ''); $('caliber').value = r.caliber || '';
   setRadio('placement', r.shot_placement || ''); $('ran_yards').value = r.ran_yards ?? '';
   $('shotBox').open = !!(r.shot_time || r.weapon || r.caliber || r.shot_placement || r.ran_yards != null || r.shot_yards);
-  $('bcBox').open = !!r.bc; $('sciBox').open = !!r.sci;
+  $('bcBox').open = !!r.bc; $('sciBox').open = !!r.sci; bcReqWas = bcRequired();
   const bc = r.bc || {}, sci = r.sci || {};
   for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
   for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
@@ -249,6 +256,10 @@ $('f').addEventListener('submit', e => {
   if ($('w_dressed').value && !(wd > 0)) miss.push('a valid dressed weight');
   const bad = [...document.querySelectorAll('.meas input')].some(i => !i.closest('[hidden]') && Number.isNaN(parseIn(i.value)));
   if (bad) miss.push('measurements as numbers (like 5 3/8)');
+  if (bcRequired()) {
+    const m = readBC(), need = [!(parseIn(m.D) > 0) && 'inside spread (D)', !(parseIn(m.R_F) > 0 && parseIn(m.L_F) > 0) && 'both main beams (F)'].filter(Boolean);
+    if (need.length) { miss.push('the B&C score (at least ' + need.join(' and ') + ')'); $('bcBox').open = true; }
+  }
   if (miss.length) { $('formErr').textContent = 'Please add ' + miss.join(', ') + '.'; return; }
   if (sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';

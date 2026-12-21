@@ -174,3 +174,4 @@ label.mapfile:focus-within{outline:3px solid var(--acc);outline-offset:1px}
 .blindlist button{display:grid;grid-template-columns:minmax(28px,auto) minmax(0,1fr) 28px;gap:10px;align-items:center;width:100%;min-height:40px;padding:4px 0;border:0;background:none;color:var(--ink);font-size:16px;text-align:left}
 .blindlist .t{display:block;background:var(--tan);border-radius:5px;height:18px;overflow:hidden}.blindlist .f{display:block;height:100%;background:var(--acc)}
 .blindlist em{font-style:normal;text-align:right}
+.req{color:var(--acc);font-weight:600}
