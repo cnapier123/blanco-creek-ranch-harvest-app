@@ -8,7 +8,8 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1' };
+const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
 const AGES = ['0.5', '1.5', '2.5', '3.5', '4.5', '5.5', '6.5', '7.5+'];
@@ -20,6 +21,8 @@ let records = LS.get(K.rec, {});
 let outbox = LS.get(K.out, []);
 let settings = Object.assign({}, DEFAULTS, LS.get(K.set, {}));
 let editing = null;
+let draftId = null, formPhotos = [], photoWarned = false;
+let photoQ = LS.get(K.photoQ, []);
 let sb = null, user = null, syncing = false, syncErr = '';
 
 /* ---------- helpers ---------- */
@@ -141,6 +144,7 @@ function refreshForm() {
   $('species_other').hidden = sp !== 'other';
   $('lacRow').hidden = sx !== 'doe';
   $('ptsRow').hidden = sx !== 'buck';
+  renderPhotos();
   renderBlinds();
   const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
   $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
@@ -181,6 +185,7 @@ $('f').addEventListener('change', refreshForm);
 
 function resetForm() {
   editing = null;
+  draftId = uuid(); formPhotos = []; photoWarned = false;
   $('f').reset();
   $('sciMore').open = false;
   $('harvest_date').value = today();
@@ -200,6 +205,7 @@ $('cancelEdit').addEventListener('click', resetForm);
 function loadIntoForm(r) {
   resetForm();
   editing = r.id;
+  formPhotos = Array.isArray(r.photos) ? [...r.photos] : [];
   setRadio('species', r.species); $('species_other').value = r.species_other || '';
   setRadio('sex', r.sex); setRadio('age', r.age); setRadio('pasture', r.pasture);
   setRadio('lactating', r.lactating == null ? '' : r.lactating ? 'yes' : 'no');
@@ -237,6 +243,7 @@ $('f').addEventListener('submit', e => {
   const bad = [...document.querySelectorAll('.meas input')].some(i => !i.closest('[hidden]') && Number.isNaN(parseIn(i.value)));
   if (bad) miss.push('measurements as numbers (like 5 3/8)');
   if (miss.length) { $('formErr').textContent = 'Please add ' + miss.join(', ') + '.'; return; }
+  if (sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';
 
   const { r } = ratioFor(sp);
@@ -249,7 +256,8 @@ $('f').addEventListener('submit', e => {
   const now = new Date().toISOString();
   const prev = editing ? records[editing] : null;
   const rec = {
-    id: editing || uuid(),
+    id: editing || draftId,
+    photos: formPhotos.length ? [...formPhotos] : null,
     harvest_date: date, species: sp, species_other: sp === 'other' ? $('species_other').value.trim() : null,
     sex: sx, age: radio('age') || null, pasture: pa,
     blind: $('blind').value.trim() || null, shot_yards: $('shot_yards').value.trim() ? +$('shot_yards').value : null,
@@ -308,7 +316,7 @@ function renderList() {
   $('list').querySelector('tbody').innerHTML = rows.map(r => `<tr>
     <td>${logNo(r) || ''}</td><td>${esc(r.tag_no || '')}</td>
     <td>${esc(r.harvest_date)}</td><td>${esc(r.hunter || '')}</td>
-    <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}</td>
+    <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}${r.photos?.length ? `<span class="tag">${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span>` : ''}</td>
     <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
     <td>${esc(r.pasture)}</td><td>${esc(scoreText(r))}</td>
     <td><button type="button" class="ghost edit" data-id="${esc(r.id)}">Edit</button></td></tr>`).join('');
@@ -431,6 +439,76 @@ function renderTpwd() {
 for (const id of ['t_season', 't_pasture']) $(id).addEventListener('input', renderTpwd);
 $('printLog').addEventListener('click', () => { try { print(); } catch { toast('Printing is not available here'); } });
 
+/* ---------- photos ---------- */
+// Photos are shrunk on the device, kept in IndexedDB until uploaded, then stored in a
+// private Supabase Storage bucket. Records hold the storage paths.
+const IDB = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('bcr-photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('p'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const run = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('p', mode); const q = fn(t.objectStore('p')); t.oncomplete = () => res(q.result); t.onerror = () => rej(t.error); }); };
+  return { put: (k, v) => run('readwrite', s => s.put(v, k)), get: k => run('readonly', s => s.get(k)), del: k => run('readwrite', s => s.delete(k)) };
+})();
+const urlCache = {};
+$('thumbs').dataset.key = '';
+async function photoUrl(path) {
+  if (urlCache[path]) return urlCache[path];
+  try { const blob = await IDB.get(path); if (blob) return (urlCache[path] = URL.createObjectURL(blob)); } catch {}
+  if (!sb || !user) return null;
+  const { data } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600);
+  return data?.signedUrl ? (urlCache[path] = data.signedUrl) : null;
+}
+async function shrink(file) {
+  let img;
+  try { img = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+}
+function renderPhotos() {
+  const buck = radio('sex') === 'buck';
+  $('photoLegend').innerHTML = buck ? 'Antler photo' : 'Photos <small>(optional)</small>';
+  $('photoHint').hidden = !buck;
+  $('photoBtnText').textContent = buck ? (formPhotos.length ? 'Take another antler photo' : 'Take antler photo') : 'Take photo';
+  $('photoBtn').classList.toggle('need', buck && !formPhotos.length);
+  const box = $('thumbs'), key = formPhotos.join('|') + '#' + formPhotos.filter(p => photoQ.includes(p)).length;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = formPhotos.map((p, i) => `<figure><img data-i="${i}" alt="Photo ${i + 1}"><button type="button" class="rm" data-i="${i}">Remove</button>${photoQ.includes(p) ? '<span class="wait">Not uploaded</span>' : ''}</figure>`).join('');
+  formPhotos.forEach((p, i) => photoUrl(p).then(u => { const im = box.querySelector(`img[data-i="${i}"]`); if (im && u) im.src = u; }));
+}
+$('photoInput').addEventListener('change', async e => {
+  const file = e.target.files?.[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const blob = await shrink(file);
+    const path = `${editing || draftId}/${uuid()}.jpg`;
+    await IDB.put(path, blob);
+    urlCache[path] = URL.createObjectURL(blob);
+    photoQ.push(path); LS.set(K.photoQ, photoQ);
+    formPhotos.push(path); photoWarned = false; $('formErr').textContent = '';
+    renderPhotos(); pill();
+  } catch (err) { toast('Could not save that photo'); }
+});
+$('thumbs').addEventListener('click', e => {
+  const rm = e.target.closest('.rm'), im = e.target.closest('img');
+  if (rm) { formPhotos.splice(+rm.dataset.i, 1); renderPhotos(); return; }
+  if (im?.src) { $('viewerImg').src = im.src; $('viewer').hidden = false; }
+});
+$('viewerClose').addEventListener('click', () => { $('viewer').hidden = true; });
+async function uploadPhotos() {
+  for (const path of [...photoQ]) {
+    const blob = await IDB.get(path).catch(() => null);
+    if (blob) {
+      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+      if (error) throw error;
+      IDB.del(path).catch(() => {});
+    }
+    photoQ = photoQ.filter(p => p !== path); LS.set(K.photoQ, photoQ);
+  }
+}
+
 /* ---------- setup ---------- */
 function renderSetup() {
   $('st_ratio').value = settings.ratio; $('st_ranch').checked = !!settings.useRanch;
@@ -452,6 +530,7 @@ function pill() {
   if (!cloudConfigured()) { p.textContent = 'Demo: this device only'; return; }
   if (!user) { p.textContent = 'Sign in to sync'; p.classList.add('warn'); return; }
   if (syncErr) { p.textContent = 'Sync problem'; p.classList.add('bad'); return; }
+  if (photoQ.length && !outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Uploading photos…' : `${photoQ.length} photo${photoQ.length > 1 ? 's' : ''} waiting`) : `Offline: ${photoQ.length} photo${photoQ.length > 1 ? 's' : ''} waiting`; p.classList.add('warn'); return; }
   if (outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Syncing…' : `${outbox.length} waiting to sync`) : `Offline: ${outbox.length} waiting`; p.classList.add('warn'); return; }
   p.textContent = 'All synced'; p.classList.add('ok');
 }
@@ -465,14 +544,15 @@ function renderCloud() {
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
-const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'blind', 'shot_yards', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
-const fromRow = row => Object.assign({}, row, { shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
+const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'hunter', 'notes', 'tag_no', 'points_r', 'points_l', 'blind', 'shot_yards', 'photos', 'hunter_license', 'hunter_address', 'bc', 'bc_gross', 'bc_net', 'sci', 'sci_score', 'entered_by', 'created_at', 'deleted']) o[k] = r[k] ?? null; o.deleted = !!r.deleted; return o; };
+const fromRow = row => Object.assign({}, row, { photos: Array.isArray(row.photos) ? row.photos : null, shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
 
 async function sync() {
   pill();
   if (!sb || !user || syncing || !navigator.onLine) return;
   syncing = true; pill();
   try {
+    await uploadPhotos();
     const ids = [...new Set(outbox)];
     if (ids.length) {
       const rows = ids.map(id => records[id]).filter(Boolean).map(toRow);
@@ -492,7 +572,7 @@ async function sync() {
     persist();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'log' || !v) renderPhotos(); }
 }
 
 function initCloud() {

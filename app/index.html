@@ -160,6 +160,16 @@
       <textarea id="notes" rows="2"></textarea>
     </label>
 
+    <fieldset class="row">
+      <legend id="photoLegend">Photos <small>(optional)</small></legend>
+      <p class="hint" id="photoHint" hidden>Take at least one photo of the antlers, straight on and from the side.</p>
+      <div class="thumbs" id="thumbs"></div>
+      <label class="btn camera" id="photoBtn">
+        <span id="photoBtnText">Take photo</span>
+        <input type="file" id="photoInput" accept="image/*" capture="environment">
+      </label>
+    </fieldset>
+
     <div class="scorefoot" id="scoreFoot" hidden></div>
     <p class="err" id="formErr" role="alert"></p>
     <div class="actions">
@@ -168,6 +178,7 @@
     </div>
   </form>
   <div class="toast" id="toast" role="status"></div>
+  <div class="viewer" id="viewer" hidden><img id="viewerImg" alt="Harvest photo"><button type="button" class="go" id="viewerClose">Close</button></div>
 </section>
 
 <!-- RECORDS -->

@@ -124,4 +124,6 @@ alter table public.harvests
 
 alter table public.harvests
   add column if not exists blind text,
-  add column if not exists shot_yards smallint;
+  add column if not exists shot_yards smallint,
+  add column if not exists photos jsonb;
+-- Photo storage bucket and its policies: see supabase/migrations/20261221212000_blind_shot_photos.sql
