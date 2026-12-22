@@ -8,12 +8,17 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
 const AGES = ['0.5', '1.5', '2.5', '3.5', '4.5', '5.5', '6.5', '7.5+'];
-const BC_ROWS = [['F','F. Main beam'],['G1','G-1'],['G2','G-2'],['G3','G-3'],['G4','G-4'],['G5','G-5'],['G6','G-6'],['G7','G-7'],['H1','H-1'],['H2','H-2'],['H3','H-3'],['H4','H-4'],['E','E. Abnormal pts'],['A','A. No. of points']];
+// [key, code, what it measures] in the wording of the B&C form.
+const BC_ROWS = [['F', 'F', 'Length of main beam'], ['G1', 'G-1', 'Length of first point'], ['G2', 'G-2', 'Length of second point'], ['G3', 'G-3', 'Length of third point'],
+  ['G4', 'G-4', 'Length of fourth point'], ['G5', 'G-5', 'Length of fifth point'], ['G6', 'G-6', 'Length of sixth point'], ['G7', 'G-7', 'Length of seventh point'],
+  ['H1', 'H-1', 'Circumference between burr and first point'], ['H2', 'H-2', 'Circumference between first and second points'],
+  ['H3', 'H-3', 'Circumference between second and third points'], ['H4', 'H-4', 'Circumference between third and fourth points'],
+  ['E', 'E', 'Total length of abnormal points'], ['A', 'A', 'Number of points on each antler']];
 const SCI_ROWS = [['MB','Main beam'],['P1','Brow tine'],['P2','2nd tine'],['P3','Other point'],['C1','Circ. C-1'],['C2','Circ. C-2'],['C3','Circ. C-3'],['C4','Circ. C-4']];
 const DEFAULTS = { ratio: 0.78, useRanch: true, rutWt: '11-15', rutAx: '06-15', device: 'Skinning shed' };
 
@@ -120,7 +125,7 @@ $('ages').innerHTML = AGES.map((a, i) => `<label><input type="radio" name="age" 
 
 function measTable(rows, prefix, withDiff) {
   return `<thead><tr><th></th><th>Right</th><th>Left</th>${withDiff ? '<th>Diff</th>' : ''}</tr></thead><tbody>` +
-    rows.map(([k, l]) => `<tr><td>${l}</td><td><input id="${prefix}_R_${k}" inputmode="text" aria-label="${l} right"></td><td><input id="${prefix}_L_${k}" inputmode="text" aria-label="${l} left"></td>${withDiff ? `<td class="diff" id="${prefix}_d_${k}"></td>` : ''}</tr>`).join('') + '</tbody>';
+    rows.map(([k, code, what]) => { const l = what ? `${code}. ${what}` : code; return `<tr><td>${what ? `<b>${code}</b><small>${what}</small>` : l}</td><td><input id="${prefix}_R_${k}" inputmode="text" aria-label="${l} right"></td><td><input id="${prefix}_L_${k}" inputmode="text" aria-label="${l} left"></td>${withDiff ? `<td class="diff" id="${prefix}_d_${k}"></td>` : ''}</tr>`; }).join('') + '</tbody>';
 }
 $('bcTable').innerHTML = measTable(BC_ROWS, 'bc', true);
 $('sciTable').innerHTML = measTable(SCI_ROWS.slice(0, 1), 'sci', false);
@@ -542,6 +547,55 @@ async function uploadPhotos() {
   }
 }
 
+/* ---------- B&C diagram ---------- */
+// The scoring diagram is Boone and Crockett's artwork, so like the ranch map it is never part of the
+// public site: it lives in the private photo bucket and is cached on the device for offline use.
+const BCD_PATH = 'forms/bc-diagram.jpg', BCD_KEY = 'bc-diagram';
+let bcdShown = false, bcdLoading = false;
+function showBCD(blob) {
+  if ($('bcImg').src) URL.revokeObjectURL($('bcImg').src);
+  $('bcImg').src = URL.createObjectURL(blob); bcdShown = true; renderBCD();
+}
+function renderBCD() {
+  $('bcImg').hidden = !bcdShown;
+  $('bcdMissing').hidden = bcdShown;
+  $('bcdMissingText').textContent = sb && !user ? 'Sign in on the Setup tab to see the scoring diagram.' : 'Add the B&C scoring diagram picture once. It is stored privately and shows up on every signed-in device.';
+  $('bcdAdd').hidden = !!(sb && !user);
+  $('bcdReplace').hidden = !bcdShown || !!(sb && !user);
+}
+async function loadBCD() {
+  if (bcdLoading) return; bcdLoading = true;
+  try {
+    if (!bcdShown) { const b = await IDB.get(BCD_KEY).catch(() => null); if (b) showBCD(b); }
+    if (sb && user && navigator.onLine) {
+      const store = sb.storage.from(BUCKET), [dir, name] = BCD_PATH.split('/');
+      const { data, error } = await store.list(dir, { search: name });
+      if (error) throw error;
+      const stamp = data.find(f => f.name === name)?.updated_at;
+      if (stamp && (stamp !== LS.get(K.bcd) || !bcdShown)) {
+        const got = await store.download(`${BCD_PATH}?v=${encodeURIComponent(stamp)}`);
+        if (got.error) throw got.error;
+        showBCD(got.data); await IDB.put(BCD_KEY, got.data).then(() => LS.set(K.bcd, stamp), () => {});
+      }
+    }
+  } catch {} finally { bcdLoading = false; renderBCD(); }
+}
+for (const id of ['bcdFile', 'bcdFile2']) $(id).addEventListener('change', async e => {
+  const file = e.target.files?.[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const jpeg = await shrink(file, 1600);
+    if (sb) {
+      if (!user) throw new Error('sign in on the Setup tab first');
+      if (!navigator.onLine) throw new Error('this needs a signal');
+      const { error } = await sb.storage.from(BUCKET).upload(BCD_PATH, jpeg, { contentType: 'image/jpeg', upsert: true, cacheControl: '0' });
+      if (error) throw error;
+    }
+    showBCD(jpeg); LS.set(K.bcd, null); await IDB.put(BCD_KEY, jpeg).catch(() => {});
+    toast('Diagram saved');
+  } catch (err) { toast(`Diagram not saved: ${err.message || 'that file could not be read'}`); }
+});
+
 /* ---------- harvest map ---------- */
 // The map image is never part of the website, because the site and its code are public. It
 // lives in the private photo bucket and is cached on the device for offline use. Each blind's
@@ -772,7 +826,7 @@ async function sync() {
     persist();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'map') { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'map') { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); }
 }
 
 function initCloud() {
@@ -808,5 +862,6 @@ $('bcHelp').addEventListener('toggle', () => localStorage.setItem('bcr.bcHelp', 
 if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
 resetForm();
 route();
+renderBCD(); loadBCD();
 initCloud();
 }

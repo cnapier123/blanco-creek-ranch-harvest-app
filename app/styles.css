@@ -175,5 +175,8 @@ label.mapfile:focus-within{outline:3px solid var(--acc);outline-offset:1px}
 .blindlist .t{display:block;background:var(--tan);border-radius:5px;height:18px;overflow:hidden}.blindlist .f{display:block;height:100%;background:var(--acc)}
 .blindlist em{font-style:normal;text-align:right}
 .req{color:var(--acc);font-weight:600}
-.bchelp{margin:0 0 14px}.bcdiagram{display:block;width:100%;max-width:520px;margin:6px auto;background:#faf6ef;border-radius:10px}
-.bckey{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:6px 0 0;font-size:15px;line-height:1.35}.bckey dt{font-weight:700;color:var(--acc)}.bckey dd{margin:0}
+.bchelp{margin:0 0 14px}.bcdiagram{display:block;width:100%;max-width:760px;margin:6px auto;background:#fff;border-radius:10px}.bcdiagram[hidden]{display:none}
+label.linkbtn{position:relative;display:inline-block;color:var(--acc);font-size:15px;text-decoration:underline;cursor:pointer;min-height:32px}label.linkbtn[hidden]{display:none}
+label.linkbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.bcdmissing p{color:var(--mute);margin:4px 0 10px}
+.meas td:first-child b{display:block}.meas td:first-child small{display:block;font-weight:500;font-size:13px;color:var(--mute);white-space:normal;max-width:190px;line-height:1.25}

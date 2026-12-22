@@ -6,6 +6,8 @@
   names, licenses, addresses and other records out of the repo; they live only in Supabase.
 - The ranch map image and blind locations are private too: they live in the `harvest-photos` bucket at `map/ranch-map.jpg` (blind
   spots are JSON appended to that JPEG). Never commit the map, the coordinates, or a screenshot showing them.
+- The B&C scoring diagram is Boone and Crockett's artwork: it lives only in the same bucket at `forms/bc-diagram.jpg`
+  (uploaded once in the app). Never commit it or a screenshot showing it.
 - When changing app files, bump `CACHE` in `app/sw.js` so installed devices pick up the new version.
 - Database schema and security rules: `supabase/schema.sql` (Supabase project ref knsavnqrqiqzdvxuxdze). Database changes are
   applied by the owner in the Supabase SQL editor; never change the hosted database without asking.
