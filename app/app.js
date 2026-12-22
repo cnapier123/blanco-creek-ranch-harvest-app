@@ -800,6 +800,10 @@ $('signOut').addEventListener('click', async () => {
 $('syncNow').addEventListener('click', sync);
 addEventListener('offline', pill);
 
+// Remember whether the B&C measuring guide is open or closed on this device.
+$('bcHelp').open = localStorage.getItem('bcr.bcHelp') !== 'closed';
+$('bcHelp').addEventListener('toggle', () => localStorage.setItem('bcr.bcHelp', $('bcHelp').open ? 'open' : 'closed'));
+
 /* ---------- start ---------- */
 if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
 resetForm();
