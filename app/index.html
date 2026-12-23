@@ -312,6 +312,17 @@
   </div>
 
   <div class="card">
+    <h2>Harvest quotas</h2>
+    <p>How many animals to take from each pasture this season. Summary shows how many are left. Saved for everyone who signs in. Leave a box blank if there is no quota.</p>
+    <form id="quotaForm" novalidate>
+      <label class="fld">Season<select id="q_season"></select></label>
+      <div id="quotaRows"></div>
+      <p class="hint" id="quotaNote" role="status"></p>
+      <button type="submit" class="go" id="quotaSave">Save quotas</button>
+    </form>
+  </div>
+
+  <div class="card">
     <h2>Weight conversion</h2>
     <p>When only one weight is entered, the other is estimated with a dressed-to-live ratio. Once 5 or more animals of a species have both weights entered, the ranch's own average for that species is used.</p>
     <div class="pair">

@@ -44,6 +44,12 @@ GitHub Pages or Cloudflare Pages also work. The site must use https, or the offl
 On a computer, sign in, open the **Map** tab and choose the map file. This is needed once; every signed-in device then gets it.
 Use **Place** or **Move on map** to set a blind's spot. To swap the map later, use **Setup > Ranch map**.
 
+## 5. Enter harvest quotas
+
+Run `supabase/migrations/20261223162000_harvest_quotas.sql` once in the Supabase SQL Editor. Then, once a season, type the
+biologist's numbers into **Setup > Harvest quotas**. Summary shows how many are left in each pasture. Every whitetail buck or
+doe logged in that pasture counts, whatever its age.
+
 ## How security works
 
 - Without signing in, nobody can read or change anything, even with the link and the key in config.js.

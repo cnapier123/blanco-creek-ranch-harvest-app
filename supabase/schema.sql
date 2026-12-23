@@ -110,6 +110,8 @@ revoke all on public.harvests from anon;
 revoke all on public.harvest_history from anon;
 revoke all on public.allowed_users from anon, authenticated;
 
+-- Harvest quotas: see supabase/migrations/20261223162000_harvest_quotas.sql (run it after this file).
+
 -- Handy view for spreadsheets and reports (respects the same security).
 create or replace view public.harvests_active with (security_invoker = true) as
   select * from public.harvests where not deleted;
