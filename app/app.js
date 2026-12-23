@@ -163,11 +163,19 @@ function readSCI() {
   return m;
 }
 
-// Pigs carry no tag, so picking Pig clears the tag number that was filled in, and picking a deer brings it back.
+// Pigs carry no tag and are only in the River pasture. Picking Pig clears the tag number that was filled in
+// and picks River if no pasture is chosen yet; picking a deer undoes both.
+let pigPasture = false;
 $('g-species').addEventListener('change', () => {
   const tag = $('tag_no');
-  if (radio('species') === 'pig') { if (!editing && tag.value === nextTag()) tag.value = ''; }
-  else if (!editing && !tag.value.trim()) tag.value = nextTag() || '';
+  if (radio('species') === 'pig') {
+    if (!editing && tag.value === nextTag()) tag.value = '';
+    if (!radio('pasture')) { setRadio('pasture', 'River'); pigPasture = true; }
+  } else {
+    if (!editing && !tag.value.trim()) tag.value = nextTag() || '';
+    if (pigPasture) setRadio('pasture', '');
+    pigPasture = false;
+  }
 });
 function refreshForm() {
   const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex');
@@ -218,6 +226,7 @@ function refreshForm() {
   $('scoreFoot').hidden = !(showBC || showSCI);
   $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · deductions ${eighths(bc.c3)}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
 }
+for (const id of ['pa-river', 'pa-trophy']) $(id).addEventListener('change', () => { pigPasture = false; }); // chosen by hand, so keep it
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
 
@@ -227,7 +236,7 @@ function resetForm() {
   $('f').reset();
   $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
   $('harvest_date').value = today();
-  $('tag_no').value = nextTag() || '';
+  $('tag_no').value = nextTag() || ''; pigPasture = false;
   $('formTitle').textContent = 'Log an animal';
   $('cancelEdit').hidden = true;
   $('delBtn').hidden = true;
@@ -399,16 +408,17 @@ addEventListener('claude:export', e => e.detail?.setRows?.('#list', filtered().m
 const QUOTA_GROUPS = [
   { key: 'whitetail-buck', label: 'Whitetail bucks', match: r => r.species === 'whitetail' && r.sex === 'buck' },
   { key: 'whitetail-doe', label: 'Whitetail does', match: r => r.species === 'whitetail' && r.sex === 'doe' },
-  { key: 'pig', label: 'Pigs', match: isPig }
+  { key: 'pig', label: 'Pigs', match: isPig, pastures: ['River'] } // pigs are only in the River pasture
 ];
 const PASTURES = ['River', 'Trophy'];
+const quotaGroups = p => QUOTA_GROUPS.filter(g => !g.pastures || g.pastures.includes(p));
 let quotas = LS.get(K.quota, {}); // 'season start year|pasture|group key' -> number
 let quotaDirty = false, quotaNoTable = false;
 const quotaKey = (season, pasture, grp) => `${parseInt(season, 10)}|${pasture}|${grp}`;
 const quotaMissing = e => e.code === 'PGRST205' || e.code === '42P01';
 
 function quotaCard(se, rs) {
-  const rows = PASTURES.map(p => [p, QUOTA_GROUPS.map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
+  const rows = PASTURES.map(p => [p, quotaGroups(p).map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
   if (!rows.length) return `<p class="hint">No harvest quotas entered for ${esc(se)}. <a href="#setup">Add them in Setup</a></p>`;
   return `<div class="card"><h3>Harvest quotas</h3><div class="quotas">${rows.map(([p, l]) => `<div><h4>${esc(p)} pasture</h4>${l.map(({ g, q }) => {
     const n = rs.filter(r => r.pasture === p && g.match(r)).length, over = n > q;
@@ -424,7 +434,7 @@ function renderQuotaForm(force) {
   const sel = $('q_season'), cur = seasonOf(today()), y = parseInt(cur, 10), v = sel.value || cur;
   sel.innerHTML = [...new Set([seasonOf(`${y + 1}-07-01`), ...seasons()])].map(s => `<option>${s}</option>`).join('');
   sel.value = v;
-  $('quotaRows').innerHTML = PASTURES.map(p => `<fieldset class="row"><legend>${p} pasture</legend><div class="pair">${QUOTA_GROUPS.map(g =>
+  $('quotaRows').innerHTML = PASTURES.map(p => `<fieldset class="row"><legend>${p} pasture</legend><div class="pair">${quotaGroups(p).map(g =>
     `<label class="fld">${esc(g.label)}<input inputmode="numeric" autocomplete="off" id="q_${p}_${g.key}" data-k="${quotaKey(v, p, g.key)}" value="${quotas[quotaKey(v, p, g.key)] ?? ''}" placeholder="Not set"></label>`).join('')}</div></fieldset>`).join('');
 }
 $('q_season').addEventListener('change', () => { quotaDirty = false; renderQuotaForm(true); });
