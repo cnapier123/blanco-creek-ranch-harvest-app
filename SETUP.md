@@ -60,6 +60,12 @@ How it behaves:
 - If you sign in on the tablet with a full account, it goes back to shed mode when you sign out.
 - If the tablet is lost, delete the shed row in `allowed_users` and it loses access immediately.
 
+## 6. Enter harvest quotas
+
+Run `supabase/migrations/20261223162000_harvest_quotas.sql` once in the Supabase SQL Editor. Then, once a season, type the
+biologist's numbers into **Setup > Harvest quotas**. Summary shows how many are left in each pasture. Every whitetail buck or
+doe logged in that pasture counts, whatever its age.
+
 ## How security works
 
 - Without signing in, nobody can read or change anything, even with the link and the key in config.js.

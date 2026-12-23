@@ -180,6 +180,13 @@ label.linkbtn{position:relative;display:inline-block;color:var(--acc);font-size:
 label.linkbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .bcdmissing p{color:var(--mute);margin:4px 0 10px}
 .meas td:first-child b{display:block}.meas td:first-child small{display:block;font-weight:500;font-size:13px;color:var(--mute);white-space:normal;max-width:190px;line-height:1.25}
+.quotas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 28px;margin-top:10px}
+.quotas h4{margin:0 0 8px;font:600 16px Barlow,sans-serif;color:var(--mute)}
+.quota{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:baseline;margin-bottom:14px}
+.quota b{font:700 26px/1 "Barlow Condensed",sans-serif}.quota .t,.quota small{grid-column:1/-1}
+.quota .t{background:var(--tan);border-radius:6px;height:14px;overflow:hidden}.quota .f{background:var(--acc);height:100%}
+.quota.over b{color:var(--bad)}.quota.over .f{background:var(--bad)}
+.go:disabled{opacity:.5;cursor:default}
 /* shed mode */
 body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 [hidden]{display:none!important}

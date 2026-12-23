@@ -8,7 +8,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1', quota: 'bcr.quotas.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
@@ -380,6 +380,71 @@ $('dlCsv').addEventListener('click', () => {
 });
 addEventListener('claude:export', e => e.detail?.setRows?.('#list', filtered().map(r => ({ Date: r.harvest_date, Animal: animalLabel(r), Age: r.age || '', 'Dressed lb': wTxt(r, 'weight_dressed'), 'Live lb': wTxt(r, 'weight_live'), Pasture: r.pasture, Lactating: r.lactating ? 'yes' : '', Score: scoreText(r), Hunter: r.hunter || '', Notes: r.notes || '' }))));
 
+/* ---------- harvest quotas ---------- */
+// How many animals to take per pasture each season, shared by every signed-in device.
+// To split them differently (by age, or adding axis), change this list: the Setup boxes and the
+// Summary counts follow it, and the database needs no change. Keep existing keys as they are.
+const QUOTA_GROUPS = [
+  { key: 'whitetail-buck', label: 'Whitetail bucks', match: r => r.species === 'whitetail' && r.sex === 'buck' },
+  { key: 'whitetail-doe', label: 'Whitetail does', match: r => r.species === 'whitetail' && r.sex === 'doe' }
+];
+const PASTURES = ['River', 'Trophy'];
+let quotas = LS.get(K.quota, {}); // 'season start year|pasture|group key' -> number
+let quotaDirty = false, quotaNoTable = false;
+const quotaKey = (season, pasture, grp) => `${parseInt(season, 10)}|${pasture}|${grp}`;
+const quotaMissing = e => e.code === 'PGRST205' || e.code === '42P01';
+
+function quotaCard(se, rs) {
+  const rows = PASTURES.map(p => [p, QUOTA_GROUPS.map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
+  if (!rows.length) return `<p class="hint">No harvest quotas entered for ${esc(se)}. <a href="#setup">Add them in Setup</a></p>`;
+  return `<div class="card"><h3>Harvest quotas</h3><div class="quotas">${rows.map(([p, l]) => `<div><h4>${esc(p)} pasture</h4>${l.map(({ g, q }) => {
+    const n = rs.filter(r => r.pasture === p && g.match(r)).length, over = n > q;
+    return `<div class="quota${over ? ' over' : ''}"><span>${esc(g.label)}</span><b>${over ? `${n - q} over` : n === q ? 'Quota met' : `${q - n} left`}</b>
+      <div class="t"><div class="f" style="width:${q ? Math.min(100, n / q * 100).toFixed(1) : n ? 100 : 0}%"></div></div><small>${n} taken of ${q}</small></div>`;
+  }).join('')}</div>`).join('')}</div></div>`;
+}
+function renderQuotaForm(force) {
+  const canEdit = !sb || !!user;
+  $('quotaSave').disabled = !canEdit;
+  $('quotaNote').textContent = !canEdit ? 'Sign in above to change quotas.' : quotaNoTable ? 'Quotas can\'t be saved yet: the quotas table still has to be added in Supabase.' : '';
+  if (!force && (quotaDirty || $('quotaForm').contains(document.activeElement))) return; // don't disturb someone typing
+  const sel = $('q_season'), cur = seasonOf(today()), y = parseInt(cur, 10), v = sel.value || cur;
+  sel.innerHTML = [...new Set([seasonOf(`${y + 1}-07-01`), ...seasons()])].map(s => `<option>${s}</option>`).join('');
+  sel.value = v;
+  $('quotaRows').innerHTML = PASTURES.map(p => `<fieldset class="row"><legend>${p} pasture</legend><div class="pair">${QUOTA_GROUPS.map(g =>
+    `<label class="fld">${esc(g.label)}<input inputmode="numeric" autocomplete="off" id="q_${p}_${g.key}" data-k="${quotaKey(v, p, g.key)}" value="${quotas[quotaKey(v, p, g.key)] ?? ''}" placeholder="Not set"></label>`).join('')}</div></fieldset>`).join('');
+}
+$('q_season').addEventListener('change', () => { quotaDirty = false; renderQuotaForm(true); });
+$('quotaRows').addEventListener('input', () => { quotaDirty = true; });
+$('quotaForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const boxes = [...$('quotaRows').querySelectorAll('input')], note = $('quotaNote');
+  if (boxes.some(b => b.value.trim() && !/^\d{1,3}$/.test(b.value.trim()))) { note.textContent = 'Enter each quota as a whole number, or leave it blank.'; return; }
+  const vals = boxes.map(b => [b.dataset.k, b.value.trim() === '' ? null : +b.value]);
+  $('quotaSave').disabled = true;
+  try {
+    if (sb) {
+      if (!navigator.onLine) throw new Error('this needs a signal');
+      const { error } = await sb.from('harvest_quotas').upsert(vals.map(([k, target]) => { const [season_start, pasture, grp] = k.split('|'); return { season_start: +season_start, pasture, grp, target }; }));
+      if (error) throw quotaMissing(error) ? new Error('the quotas table still has to be added in Supabase') : error;
+    }
+    for (const [k, v] of vals) if (v == null) delete quotas[k]; else quotas[k] = v;
+    LS.set(K.quota, quotas); quotaDirty = false; quotaNoTable = false;
+    renderQuotaForm(true); toast('Quotas saved');
+  } catch (err) { note.textContent = `Not saved: ${err.message || 'try again'}`; }
+  $('quotaSave').disabled = false;
+});
+// Kept apart from the harvest sync, so a quota problem never holds up saving animals.
+async function pullQuotas() {
+  try {
+    const { data, error } = await sb.from('harvest_quotas').select('season_start,pasture,grp,target');
+    if (error) { quotaNoTable = quotaMissing(error); return; }
+    quotaNoTable = false;
+    quotas = Object.fromEntries(data.filter(q => q.target != null).map(q => [quotaKey(q.season_start, q.pasture, q.grp), q.target]));
+    LS.set(K.quota, quotas);
+  } catch {}
+}
+
 /* ---------- summary ---------- */
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 function bars(items, unit) {
@@ -390,7 +455,7 @@ function renderSummary() {
   fillSeason($('s_season'), false);
   const se = $('s_season').value;
   const rs = live().filter(r => seasonOf(r.harvest_date) === se);
-  if (!rs.length) { $('sumBody').innerHTML = `<p class="empty">Nothing logged for ${esc(se)} yet.</p>`; return; }
+  if (!rs.length) { $('sumBody').innerHTML = `${quotaCard(se, rs)}<p class="empty">Nothing logged for ${esc(se)} yet.</p>`; return; }
   const cnt = f => rs.filter(f).length;
   const does = rs.filter(r => r.sex === 'doe');
   const lacN = does.filter(r => r.lactating != null);
@@ -412,6 +477,7 @@ function renderSummary() {
   const blindBars = Object.entries(bn).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l, v]) => ({ l, v, n: null }));
   const shots = rs.map(r => r.shot_yards).filter(x => x > 0);
   $('sumBody').innerHTML = `<div class="kpis">${kp.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+  ${quotaCard(se, rs)}
   <div class="sgrid">
     ${card('Whitetail buck dressed weight by age', wtB.length && bars(wtB, ' lb'))}
     ${card('Whitetail doe dressed weight by age', wtD.length && bars(wtD, ' lb'))}
@@ -907,10 +973,11 @@ function pill() {
 function renderCloud() {
   pill();
   $('demoNote').hidden = cloudConfigured();
-  if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; return; }
+  if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; renderQuotaForm(); return; }
   $('loginForm').hidden = !!user; $('signedInBar').hidden = !user;
   $('cloudState').textContent = user ? (syncErr ? `Last sync failed: ${syncErr}` : 'Signed in. Entries sync automatically.') : 'Sign in with the ranch account to sync entries.';
   $('whoami').textContent = user ? user.email : '';
+  renderQuotaForm();
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
@@ -943,6 +1010,7 @@ async function sync() {
       if (data.length < 500) break;
     }
     persist();
+    await pullQuotas();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
   finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); }
