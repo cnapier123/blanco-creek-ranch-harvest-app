@@ -180,3 +180,6 @@ label.linkbtn{position:relative;display:inline-block;color:var(--acc);font-size:
 label.linkbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .bcdmissing p{color:var(--mute);margin:4px 0 10px}
 .meas td:first-child b{display:block}.meas td:first-child small{display:block;font-weight:500;font-size:13px;color:var(--mute);white-space:normal;max-width:190px;line-height:1.25}
+/* shed mode */
+body:not(.shed) .shedonly,body.shed .fullonly{display:none}
+[hidden]{display:none!important}
