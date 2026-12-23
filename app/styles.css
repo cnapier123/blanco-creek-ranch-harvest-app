@@ -187,3 +187,6 @@ label.linkbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .quota .t{background:var(--tan);border-radius:6px;height:14px;overflow:hidden}.quota .f{background:var(--acc);height:100%}
 .quota.over b{color:var(--bad)}.quota.over .f{background:var(--bad)}
 .go:disabled{opacity:.5;cursor:default}
+/* shed mode */
+body:not(.shed) .shedonly,body.shed .fullonly{display:none}
+[hidden]{display:none!important}
