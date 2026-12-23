@@ -62,6 +62,7 @@ function eighths(x) {
 
 function animal(r) {
   var sp = r.species === 'whitetail' ? 'Whitetail' : r.species === 'axis' ? 'Axis' : (r.species_other || 'Other');
+  if (sp === 'Pig') return r.sex === 'buck' ? 'Pig boar' : r.sex === 'doe' ? 'Pig sow' : 'Pig'; // pigs are stored as buck/doe
   return sp + ' ' + (r.sex || '');
 }
 

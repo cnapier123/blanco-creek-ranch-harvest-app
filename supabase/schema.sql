@@ -127,6 +127,11 @@ alter table public.harvests
   add column if not exists hunter_license text,
   add column if not exists hunter_address text;
 
+-- Pigs (species 'other') can be logged without a sex.
+alter table public.harvests alter column sex drop not null;
+alter table public.harvests drop constraint if exists harvests_sex_needed;
+alter table public.harvests add constraint harvests_sex_needed check (sex is not null or species = 'other');
+
 alter table public.harvests
   add column if not exists blind text,
   add column if not exists shot_yards smallint,
