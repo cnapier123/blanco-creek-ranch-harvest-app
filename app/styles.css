@@ -191,3 +191,4 @@ label.linkbtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 [hidden]{display:none!important}
 @media(max-width:600px){#g-species{flex-wrap:wrap}#g-species label{flex:1 0 40%}}
+#f.pig .nopig,#f:not(.pig) .pigopt{display:none}

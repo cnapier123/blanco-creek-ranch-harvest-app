@@ -163,33 +163,21 @@ function readSCI() {
   return m;
 }
 
-// Pigs carry no tag and are only in the River pasture. Picking Pig clears the tag number that was filled in
-// and picks River if no pasture is chosen yet; picking a deer undoes both.
-let pigPasture = false;
-$('g-species').addEventListener('change', () => {
-  const tag = $('tag_no');
-  if (radio('species') === 'pig') {
-    if (!editing && tag.value === nextTag()) tag.value = '';
-    if (!radio('pasture')) { setRadio('pasture', 'River'); pigPasture = true; }
-  } else {
-    if (!editing && !tag.value.trim()) tag.value = nextTag() || '';
-    if (pigPasture) setRadio('pasture', '');
-    pigPasture = false;
-  }
-});
 function refreshForm() {
   const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex');
   $('sxBuckText').textContent = pig ? 'Boar' : 'Buck'; $('sxDoeText').textContent = pig ? 'Sow' : 'Doe';
-  $('tagOpt').hidden = !pig;
+  // Pigs are mostly just counted: only the date is required, and tag, pasture, shot details, notes and photos
+  // (class nopig) are hidden.
+  $('f').classList.toggle('pig', pig);
   $('species_other').hidden = pig || sp !== 'other';
-  $('lacRow').hidden = sx !== 'doe';
+  $('lacRow').hidden = pig || sx !== 'doe';
   $('ptsRow').hidden = pig || sx !== 'buck';
   renderPhotos();
   renderBlinds();
   $('shotLive').textContent = [radio('weapon'), $('shot_yards').value.trim() && $('shot_yards').value.trim() + ' yd', radio('placement')].filter(Boolean).join(' · ');
   $('caliberList').innerHTML = [...new Set([...live().map(r => r.caliber), ...(shed.on && shed.refs?.calibers || [])].filter(Boolean))].sort().map(c => `<option value="${esc(c)}">`).join('');
   const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
-  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : tag && shedTags().includes(tag) && tag !== records[editing]?.tag_no ? 'Tag already used' : !tag && !pig && nextTag() ? `Next tag: ${nextTag()}` : '';
+  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : tag && shedTags().includes(tag) && tag !== records[editing]?.tag_no ? 'Tag already used' : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
   $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
   const req = bcRequired();
@@ -201,8 +189,8 @@ function refreshForm() {
   const { r, n } = ratioFor(sp || 'whitetail');
   const wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   const src = n ? `ranch average of ${n}` : 'default ratio';
-  $('est_live').textContent = !wl && wd > 0 ? `≈ ${Math.round(wd / r)} lb estimated (${src})` : '';
-  $('est_dressed').textContent = !wd && wl > 0 ? `≈ ${Math.round(wl * r)} lb estimated (${src})` : '';
+  $('est_live').textContent = !pig && !wl && wd > 0 ? `≈ ${Math.round(wd / r)} lb estimated (${src})` : '';
+  $('est_dressed').textContent = !pig && !wd && wl > 0 ? `≈ ${Math.round(wl * r)} lb estimated (${src})` : '';
 
   // rut
   const ph = rutPhase({ species: sp, harvest_date: $('harvest_date').value });
@@ -226,7 +214,6 @@ function refreshForm() {
   $('scoreFoot').hidden = !(showBC || showSCI);
   $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · deductions ${eighths(bc.c3)}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
 }
-for (const id of ['pa-river', 'pa-trophy']) $(id).addEventListener('change', () => { pigPasture = false; }); // chosen by hand, so keep it
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
 
@@ -236,7 +223,7 @@ function resetForm() {
   $('f').reset();
   $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
   $('harvest_date').value = today();
-  $('tag_no').value = nextTag() || ''; pigPasture = false;
+  $('tag_no').value = nextTag() || '';
   $('formTitle').textContent = 'Log an animal';
   $('cancelEdit').hidden = true;
   $('delBtn').hidden = true;
@@ -290,8 +277,8 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 $('f').addEventListener('submit', e => {
   e.preventDefault();
   const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
-  const miss = [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !pig && !$('tag_no').value.trim() && 'the tag number'].filter(Boolean);
-  for (const [id, l] of [['shot_yards', 'shot distance'], ['ran_yards', 'how far it ran']]) if ($(id).value.trim() && !/^\d{1,4}$/.test($(id).value.trim())) miss.push(l + ' as a whole number of yards');
+  const miss = (pig ? [!date && 'date'] : [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !$('tag_no').value.trim() && 'the tag number']).filter(Boolean);
+  if (!pig) for (const [id, l] of [['shot_yards', 'shot distance'], ['ran_yards', 'how far it ran']]) if ($(id).value.trim() && !/^\d{1,4}$/.test($(id).value.trim())) miss.push(l + ' as a whole number of yards');
   for (const id of ['points_r', 'points_l']) if (!pig && sx === 'buck' && $(id).value.trim() && !/^\d{1,2}$/.test($(id).value.trim())) miss.push('points as whole numbers');
   let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   if ($('w_live').value && !(wl > 0)) miss.push('a valid live weight');
@@ -308,7 +295,8 @@ $('f').addEventListener('submit', e => {
 
   const { r } = ratioFor(sp);
   let est = null;
-  if (wl > 0 && !(wd > 0)) { wd = round1(wl * r); est = 'dressed'; }
+  if (pig) {} // the deer ratio doesn't fit pigs, so only the weight that was entered is kept
+  else if (wl > 0 && !(wd > 0)) { wd = round1(wl * r); est = 'dressed'; }
   else if (wd > 0 && !(wl > 0)) { wl = round1(wd / r); est = 'live'; }
   const isBCBuck = sp === 'whitetail' && sx === 'buck', isSCIBuck = sp === 'axis' && sx === 'buck';
   const bcM = isBCBuck ? readBC() : null, bc = bcScore(bcM);
@@ -319,7 +307,7 @@ $('f').addEventListener('submit', e => {
     id: editing || draftId,
     photos: formPhotos.length ? [...formPhotos] : null,
     harvest_date: date, species: sp, species_other: pig ? 'Pig' : sp === 'other' ? $('species_other').value.trim() : null,
-    sex: sx, age: radio('age') || null, pasture: pa,
+    sex: sx || null, age: radio('age') || null, pasture: pa,
     blind: $('blind').value.trim() || null, shot_yards: $('shot_yards').value.trim() ? +$('shot_yards').value : null,
     shot_time: $('shot_time').value || null, weapon: radio('weapon') || null, caliber: $('caliber').value.trim() || null,
     shot_placement: radio('placement') || null, ran_yards: $('ran_yards').value.trim() ? +$('ran_yards').value : null,
@@ -332,11 +320,17 @@ $('f').addEventListener('submit', e => {
     sci: sci != null ? sciM : null, sci_score: sci != null ? round3(sci) : null,
     entered_by: prev?.entered_by || settings.device, created_at: prev?.created_at || now, updated_at: now, deleted: false
   };
+  // The hidden boxes can hold leftovers (the next tag number, or notes typed before switching to Pig), so a new
+  // pig drops them. A pig that was logged with more detail keeps it when it is edited.
+  if (pig && !(prev && isPig(prev))) {
+    for (const k of ['photos', 'shot_yards', 'shot_time', 'weapon', 'caliber', 'shot_placement', 'ran_yards', 'lactating', 'notes', 'tag_no']) rec[k] = null;
+    rec.pasture = 'River'; // the only pasture with pigs
+  }
   if (shed.on) shedStamp(rec, prev);
   records[rec.id] = rec;
   if (!outbox.includes(rec.id)) outbox.push(rec.id);
   persist();
-  toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : ''}`);
+  toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : rec.weight_live ? `, ${Math.round(rec.weight_live)} lb live` : ''}`);
   resetForm();
   sync();
 });
@@ -572,6 +566,7 @@ function renderToday() {
 }
 $('today').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 $('d_lateOk').addEventListener('click', () => { shed.late = []; saveShed(); renderToday(); });
+const entryName = r => r?.tag_no ? `tag ${r.tag_no}` : r ? `${animalLabel(r)} from ${r.harvest_date}` : 'an entry';
 // Uploads entries made in shed mode. An entry changed again during the upload stays queued.
 async function pushShed(ids) {
   const sent = ids.map(id => records[id]).filter(Boolean).map(r => ({ id: r.id, at: r.updated_at, row: toRow(r) }));
@@ -581,8 +576,8 @@ async function pushShed(ids) {
   let bad = '';
   for (const { id, status, message } of data) {
     const r = records[id];
-    if (status === 'error') { bad = `tag ${r?.tag_no || '?'}: ${message}`; continue; }
-    if (status === 'closed') { shed.late.push(`tag ${r?.tag_no || '?'}`); saveShed(); delete records[id]; }
+    if (status === 'error') { bad = `${entryName(r)}: ${message}`; continue; }
+    if (status === 'closed') { shed.late.push(entryName(r)); saveShed(); delete records[id]; }
     else if (r && r.updated_at !== sent.find(s => s.id === id)?.at) continue;
     else if (r) { r.has_license ||= !!r.hunter_license; r.has_address ||= !!r.hunter_address; r.hunter_license = r.hunter_address = null; }
     outbox = outbox.filter(i => i !== id);
@@ -599,7 +594,7 @@ async function pullShed() {
   records = keep; persist();
   if (JSON.stringify(refs) !== JSON.stringify(shed.refs)) {
     const first = !shed.refs; shed.refs = refs; saveShed();
-    fillHunterList(); if (first && !editing && !$('tag_no').value && radio('species') !== 'pig') $('tag_no').value = nextTag();
+    fillHunterList(); if (first && !editing && !$('tag_no').value) $('tag_no').value = nextTag();
     refreshForm(); shedHunterHints();
   }
 }
@@ -654,11 +649,14 @@ function blindsFor(pa) {
   for (const r of [...live(), ...(shed.on && shed.refs?.blinds || [])]) if (r.blind && !all.includes(r.blind) && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
   return [...fixed, ...Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b, undefined, { numeric: true })).slice(0, 4)];
 }
+let blindChipsHtml = '';
 function renderBlinds() {
-  const pa = radio('pasture'), list = blindsFor(pa), cur = $('blind').value.trim();
+  const pa = radio('species') === 'pig' ? 'River' : radio('pasture'), list = blindsFor(pa), cur = $('blind').value.trim();
   $('blindList').innerHTML = list.map(b => `<option value="${esc(b)}">`).join('');
-  $('blindChips').innerHTML = (pa ? '' : '<small class="muted">Pick a pasture to narrow these down.</small> ') +
+  const chips = (pa ? '' : '<small class="muted">Pick a pasture to narrow these down.</small> ') +
     list.map(b => `<button type="button" class="chip${cur === b ? ' on' : ''}" data-b="${esc(b)}">${esc(b)}</button>`).join('');
+  // Redrawing under a finger loses the tap (leaving a text box fires a refresh first), so only redraw on a real change.
+  if (chips !== blindChipsHtml) $('blindChips').innerHTML = blindChipsHtml = chips;
   const other = cur && pa && pastureOfBlind(cur) && pastureOfBlind(cur) !== pa;
   $('blindNote').hidden = !other;
   if (other) $('blindNote').textContent = `Blind ${cur} is in the ${pastureOfBlind(cur)} pasture.`;
@@ -666,7 +664,7 @@ function renderBlinds() {
 $('blindChips').addEventListener('click', e => {
   const b = e.target.closest('.chip'); if (!b) return;
   $('blind').value = $('blind').value.trim() === b.dataset.b ? '' : b.dataset.b;
-  if (!radio('pasture') && pastureOfBlind(b.dataset.b) && $('blind').value) setRadio('pasture', pastureOfBlind(b.dataset.b));
+  if (radio('species') !== 'pig' && !radio('pasture') && pastureOfBlind(b.dataset.b) && $('blind').value) setRadio('pasture', pastureOfBlind(b.dataset.b));
   refreshForm();
 });
 function renderTpwd() {
@@ -886,7 +884,7 @@ function renderMap() {
   fillSeason($('m_season'), true);
   const by = {};
   for (const r of mapRows()) (by[blindKey(r.blind)] ||= []).push(r);
-  const none = by['']?.length || 0; delete by[''];
+  const none = (by[''] || []).filter(r => !isPig(r)).length; delete by[''];
   const n = b => by[b]?.length || 0, max = Math.max(1, ...allBlinds().map(n));
 
   $('mapWrap').hidden = !mapJpeg;

@@ -54,7 +54,7 @@
     </fieldset>
 
     <fieldset class="row">
-      <legend>Sex</legend>
+      <legend>Sex <small class="pigopt">(optional)</small></legend>
       <div class="seg">
         <label><input type="radio" name="sex" id="sx-buck" value="buck"><span id="sxBuckText">Buck</span></label>
         <label><input type="radio" name="sex" id="sx-doe" value="doe"><span id="sxDoeText">Doe</span></label>
@@ -70,7 +70,7 @@
     </fieldset>
 
     <fieldset class="row">
-      <legend>Age (years)</legend>
+      <legend>Age (years) <small class="pigopt">(optional)</small></legend>
       <div class="seg wrap" id="ages"></div>
     </fieldset>
 
@@ -79,7 +79,7 @@
       <label class="fld">Points, left<input id="points_l" inputmode="numeric" autocomplete="off"></label>
     </div>
 
-    <fieldset class="row">
+    <fieldset class="row nopig">
       <legend>Pasture</legend>
       <div class="seg">
         <label><input type="radio" name="pasture" id="pa-river" value="River"><span>River</span></label>
@@ -109,7 +109,7 @@
     </fieldset>
 
     <div class="pair">
-      <label class="fld"><span>Tag or permit no. <small id="tagOpt" hidden>(optional)</small></span>
+      <label class="fld nopig">Tag or permit no.
         <input id="tag_no" inputmode="numeric" autocomplete="off">
         <span class="est" id="tagNote"></span>
       </label>
@@ -120,20 +120,20 @@
     </div>
 
     <div class="pair">
-      <label class="fld"><span>Hunter</span>
+      <label class="fld"><span>Hunter <small class="pigopt">(optional)</small></span>
         <input id="hunter" autocomplete="off" list="hunterList">
         <datalist id="hunterList"></datalist>
         <span class="est" id="hunterNote"></span>
       </label>
-      <label class="fld"><span>Hunting license no.</span>
+      <label class="fld"><span>Hunting license no. <small class="pigopt">(optional)</small></span>
         <input id="hunter_license" inputmode="numeric" autocomplete="off">
       </label>
     </div>
-    <label class="fld"><span>Hunter's address</span>
+    <label class="fld"><span>Hunter's address <small class="pigopt">(optional)</small></span>
       <textarea id="hunter_address" rows="2" autocomplete="off"></textarea>
     </label>
 
-    <details class="score" id="shotBox">
+    <details class="score nopig" id="shotBox">
       <summary>Shot details <small>(optional)</small> <b id="shotLive"></b></summary>
       <div class="pair">
         <label class="fld">Time of shot<input type="time" id="shot_time"></label>
@@ -191,11 +191,11 @@
       </details>
     </details>
 
-    <label class="fld"><span>Notes <small>(optional)</small></span>
+    <label class="fld nopig"><span>Notes <small>(optional)</small></span>
       <textarea id="notes" rows="2"></textarea>
     </label>
 
-    <fieldset class="row">
+    <fieldset class="row nopig">
       <legend id="photoLegend">Photos <small>(optional)</small></legend>
       <p class="hint" id="photoHint" hidden>Take at least one photo of the antlers, straight on and from the side.</p>
       <div class="thumbs" id="thumbs"></div>

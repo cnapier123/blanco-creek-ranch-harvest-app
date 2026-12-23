@@ -64,10 +64,12 @@ How it behaves:
 
 Run `supabase/migrations/20261223162000_harvest_quotas.sql` once in the Supabase SQL Editor. Then, once a season, type the
 biologist's numbers into **Setup > Harvest quotas**. Summary shows how many are left in each pasture. Every whitetail buck or
-doe logged in that pasture counts, whatever its age. Pigs have one quota,
-for the River pasture, with boars and sows counted together.
+doe logged in that pasture counts, whatever its age. Pigs have one quota, for
+the River pasture, with boars and sows counted together.
 
-Pigs are logged with the **Pig** button. That picks the River pasture for you. They need no tag number and are left off the TPWD field log.
+Pigs are logged with the **Pig** button. Only the date is required. Boar or sow, age, blind, weight and hunter are optional.
+They are saved to the River pasture and left off the TPWD field log. Run `supabase/migrations/20261223173000_pig_sex_optional.sql`
+once first, so a pig can be saved without picking boar or sow.
 
 ## How security works
 
