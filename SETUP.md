@@ -22,6 +22,7 @@ deer-tracker/
 5. **Project Settings > API**: copy the **Project URL** and the **anon public** key into `app/config.js`.
 
 To add someone later, create their user (step 4) and add their email in **Table Editor > allowed_users**.
+Leave `role` as `full` for people. Use `shed` only for the shed tablet's account (see section 5).
 To remove someone, delete their row in allowed_users. They lose access immediately.
 
 ## 2. Put the website online (about 5 minutes)
@@ -44,10 +45,26 @@ GitHub Pages or Cloudflare Pages also work. The site must use https, or the offl
 On a computer, sign in, open the **Map** tab and choose the map file. This is needed once; every signed-in device then gets it.
 Use **Place** or **Move on map** to set a blind's spot. To swap the map later, use **Setup > Ranch map**.
 
+## 5. Shed mode for the tablet
+
+The shed account can log animals and fix the ones it logged that day, and nothing else.
+
+1. In **SQL Editor > New query**, paste all of `supabase/migrations/20261223170000_shed_mode.sql` and click **Run**.
+2. **Authentication > Users > Add user > Create new user**: create the shed account with its own email and password, and tick "Auto confirm user".
+3. **Table Editor > allowed_users > Insert row**: add that email and set `role` to `shed`.
+4. On the tablet, sign in with the shed account. The tabs should read Log animal, Today's entries and Setup.
+
+How it behaves:
+- Returning hunters' names are suggested, and their license and address show as "On file". The database fills them in, and the tablet never shows them. A license number carries over within a license year (September 1 to August 31), so each hunter's number is entered once a season.
+- At midnight the day's entries leave the tablet. A fix made with no signal still goes through if it uploads by the end of the next day.
+- If you sign in on the tablet with a full account, it goes back to shed mode when you sign out.
+- If the tablet is lost, delete the shed row in `allowed_users` and it loses access immediately.
+
 ## How security works
 
 - Without signing in, nobody can read or change anything, even with the link and the key in config.js.
 - Being signed in isn't enough by itself: the email also has to be in `allowed_users` (enforced by row-level security in the database).
+- The shed account's limits are enforced by the database too, not just by hiding tabs.
 - Public sign-ups are off, so only you can create accounts.
 - Supabase encrypts data on its servers and in transit (https).
 - "Delete" in the app only hides a record. Every edit and delete also keeps the previous version in `harvest_history`.

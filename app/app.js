@@ -8,7 +8,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
@@ -29,6 +29,11 @@ let editing = null;
 let draftId = null, formPhotos = [], photoWarned = false;
 let photoQ = LS.get(K.photoQ, []);
 let sb = null, user = null, syncing = false, syncErr = '';
+// Shed mode: set when the signed-in account has the 'shed' role, and remembered so the tablet opens
+// in it with no signal. The database enforces the limits; this only decides what to show.
+// device: this has been a shed tablet, so it goes back to shed mode when a full account signs out.
+let shed = Object.assign({ on: false, device: false, refs: null, late: [] }, LS.get(K.shed, {}));
+const saveShed = () => LS.set(K.shed, shed);
 
 /* ---------- helpers ---------- */
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
@@ -84,6 +89,10 @@ function sciScore(m) {
 }
 
 function ratioFor(species) {
+  if (shed.on) {
+    const a = shed.refs?.ratios?.[species];
+    return settings.useRanch && a?.n >= 5 ? { r: +a.r, n: a.n } : { r: +settings.ratio || DEFAULTS.ratio, n: 0 };
+  }
   const pairs = live().filter(r => r.species === species && r.weight_live > 0 && r.weight_dressed > 0 && !r.weight_estimated);
   if (settings.useRanch && pairs.length >= 5) return { r: pairs.reduce((a, r) => a + r.weight_dressed / r.weight_live, 0) / pairs.length, n: pairs.length };
   return { r: +settings.ratio || DEFAULTS.ratio, n: 0 };
@@ -107,12 +116,14 @@ function rutPhase(r) {
 const animalLabel = r => `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
 
 /* ---------- views ---------- */
-const VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'];
+const FULL_VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'], SHED_VIEWS = ['log', 'today', 'setup'], VIEWS = [...FULL_VIEWS, 'today'];
 function route() {
-  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'log';
+  const h = location.hash.slice(1), v = (shed.on ? SHED_VIEWS : FULL_VIEWS).includes(h) ? h : 'log';
+  document.body.classList.toggle('shed', shed.on);
   for (const x of VIEWS) $('v-' + x).hidden = x !== v;
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === v);
   if (v === 'records') renderList();
+  if (v === 'today') renderToday();
   if (v === 'map') { renderMap(); loadMap(); } else stopPlacing();
   if (v === 'summary') renderSummary();
   if (v === 'setup') renderSetup();
@@ -156,9 +167,9 @@ function refreshForm() {
   renderPhotos();
   renderBlinds();
   $('shotLive').textContent = [radio('weapon'), $('shot_yards').value.trim() && $('shot_yards').value.trim() + ' yd', radio('placement')].filter(Boolean).join(' · ');
-  $('caliberList').innerHTML = [...new Set(live().map(r => r.caliber).filter(Boolean))].sort().map(c => `<option value="${esc(c)}">`).join('');
+  $('caliberList').innerHTML = [...new Set([...live().map(r => r.caliber), ...(shed.on && shed.refs?.calibers || [])].filter(Boolean))].sort().map(c => `<option value="${esc(c)}">`).join('');
   const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
-  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
+  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : tag && shedTags().includes(tag) && tag !== records[editing]?.tag_no ? 'Tag already used' : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
   $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
   const req = bcRequired();
@@ -212,8 +223,12 @@ function resetForm() {
   $('saveBtn').textContent = 'Save animal';
   $('formErr').textContent = ''; $('hunterNote').textContent = '';
   autoFilled = { lic: null, addr: null };
-  $('hunterList').innerHTML = [...new Set(live().map(r => r.hunter).filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
+  fillHunterList();
   refreshForm();
+  if (shed.on) applyHunter();
+}
+function fillHunterList() {
+  $('hunterList').innerHTML = [...new Set([...live().map(r => r.hunter), ...(shed.on && shed.refs?.hunters || []).map(h => h.name)].filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
 }
 $('cancelEdit').addEventListener('click', resetForm);
 
@@ -228,7 +243,7 @@ function loadIntoForm(r) {
   $('w_dressed').value = r.weight_estimated === 'dressed' ? '' : (r.weight_dressed ?? '');
   $('harvest_date').value = r.harvest_date || today();
   $('hunter').value = r.hunter || ''; $('notes').value = r.notes || '';
-  $('tag_no').value = r.tag_no || ''; $('hunter_license').value = r.hunter_license || ''; $('hunter_address').value = r.hunter_address || '';
+  $('tag_no').value = r.tag_no || ''; $('hunter_license').value = shed.on ? '' : r.hunter_license || ''; $('hunter_address').value = shed.on ? '' : r.hunter_address || '';
   $('points_r').value = r.points_r ?? ''; $('points_l').value = r.points_l ?? '';
   $('blind').value = r.blind || ''; $('shot_yards').value = r.shot_yards ?? '';
   $('shot_time').value = r.shot_time ? r.shot_time.slice(0, 5) : ''; setRadio('weapon', r.weapon || ''); $('caliber').value = r.caliber || '';
@@ -244,6 +259,7 @@ function loadIntoForm(r) {
   $('cancelEdit').hidden = false; $('delBtn').hidden = false;
   $('saveBtn').textContent = 'Save changes';
   refreshForm();
+  if (shed.on) applyHunter();
   location.hash = '#log';
   scrollTo(0, 0);
 }
@@ -295,6 +311,7 @@ $('f').addEventListener('submit', e => {
     sci: sci != null ? sciM : null, sci_score: sci != null ? round3(sci) : null,
     entered_by: prev?.entered_by || settings.device, created_at: prev?.created_at || now, updated_at: now, deleted: false
   };
+  if (shed.on) shedStamp(rec, prev);
   records[rec.id] = rec;
   if (!outbox.includes(rec.id)) outbox.push(rec.id);
   persist();
@@ -409,9 +426,104 @@ function renderSummary() {
 }
 $('s_season').addEventListener('input', renderSummary);
 
+/* ---------- shed mode ---------- */
+const shedTags = () => shed.on && shed.refs?.tags || [];
+const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+const onFile = name => shed.on && name.trim() && (shed.refs?.hunters || []).find(h => sameName(h.name, name)) || null;
+// License and address are never shown again on the tablet once saved. A blank box means "keep what is on file".
+function shedStamp(rec, prev) {
+  const same = prev && sameName(prev.hunter, rec.hunter);
+  rec._shed = true; rec._day = prev?._day || today();
+  rec.hunter_license ||= same && prev.hunter_license || null; rec.hunter_address ||= same && prev.hunter_address || null;
+  rec.has_license = !!rec.hunter_license || !!(same && prev.has_license); rec.has_address = !!rec.hunter_address || !!(same && prev.has_address);
+}
+function shedHunterHints() {
+  const name = $('hunter').value, f = onFile(name), r = records[editing], same = r && sameName(r.hunter, name);
+  const lic = !!(f?.lic || same && r.has_license), addr = !!(f?.addr || same && r.has_address);
+  $('hunter_license').placeholder = lic ? 'On file' : ''; $('hunter_address').placeholder = addr ? 'On file' : '';
+  $('hunterNote').textContent = lic && addr ? 'License and address are on file. Leave them blank to use those.'
+    : lic ? 'License is on file. Add the address.' : addr ? 'Address is on file. Add this season\'s license number.' : '';
+}
+// Switches this device in or out of shed mode. Entries still waiting to upload are always kept.
+function setShed(on) {
+  if (shed.on === on) return;
+  shed.on = on; shed.device ||= on; shed.refs = null; saveShed();
+  for (const id of Object.keys(records)) if (!outbox.includes(id)) delete records[id];
+  LS.set(K.pull, '1970-01-01T00:00:00Z');
+  if (on) {
+    if ($('mapImg').src) { URL.revokeObjectURL($('mapImg').src); $('mapImg').removeAttribute('src'); }
+    mapJpeg = null; mapPins = {}; LS.set(K.map, null); IDB.del(MAP_KEY).catch(() => {});
+    for (const id of ['list', 'tlog']) $(id).querySelector('tbody').innerHTML = '';
+    for (const id of ['sumBody', 'mapPanel', 'mapPins']) $(id).innerHTML = '';
+  }
+  $('hunter_license').placeholder = $('hunter_address').placeholder = '';
+  persist(); resetForm(); route();
+}
+// Yesterday's uploaded entries leave the tablet even if it has no signal.
+function pruneShed() {
+  if (!shed.on) return;
+  let gone = false;
+  for (const r of Object.values(records)) if (r._day !== today() && !outbox.includes(r.id) && r.id !== editing) { delete records[r.id]; gone = true; }
+  if (gone) { persist(); if (location.hash === '#today') renderToday(); }
+}
+function renderToday() {
+  pruneShed();
+  const rows = live().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  $('d_count').textContent = `${rows.length} animal${rows.length === 1 ? '' : 's'} logged on this tablet`;
+  $('d_empty').hidden = rows.length > 0; $('today').hidden = !rows.length;
+  $('today').querySelector('tbody').innerHTML = rows.map(r => `<tr>
+    <td>${esc(r.tag_no || '')}</td><td>${esc(r.hunter || '')}</td>
+    <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}${r.photos?.length ? `<span class="tag">${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span>` : ''}</td>
+    <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
+    <td>${esc(r.pasture)}</td><td>${esc(scoreText(r))}</td>
+    <td><button type="button" class="ghost edit" data-id="${esc(r.id)}">Fix</button></td></tr>`).join('');
+  $('d_late').hidden = !shed.late.length;
+  $('d_lateText').textContent = `Not saved, because the entry was too old to change here or had been deleted: ${shed.late.join(', ')}. Tell the ranch office what needs fixing.`;
+}
+$('today').addEventListener('click', e => { const b = e.target.closest('.edit'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
+$('d_lateOk').addEventListener('click', () => { shed.late = []; saveShed(); renderToday(); });
+// Uploads entries made in shed mode. An entry changed again during the upload stays queued.
+async function pushShed(ids) {
+  const sent = ids.map(id => records[id]).filter(Boolean).map(r => ({ id: r.id, at: r.updated_at, row: toRow(r) }));
+  if (!sent.length) return;
+  const { data, error } = await sb.rpc('shed_save', { entries: sent.map(s => s.row) });
+  if (error) throw error;
+  let bad = '';
+  for (const { id, status, message } of data) {
+    const r = records[id];
+    if (status === 'error') { bad = `tag ${r?.tag_no || '?'}: ${message}`; continue; }
+    if (status === 'closed') { shed.late.push(`tag ${r?.tag_no || '?'}`); saveShed(); delete records[id]; }
+    else if (r && r.updated_at !== sent.find(s => s.id === id)?.at) continue;
+    else if (r) { r.has_license ||= !!r.hunter_license; r.has_address ||= !!r.hunter_address; r.hunter_license = r.hunter_address = null; }
+    outbox = outbox.filter(i => i !== id);
+  }
+  persist();
+  if (bad) throw new Error(bad);
+}
+async function pullShed() {
+  const { data, error } = await sb.rpc('shed_sync');
+  if (error) throw error;
+  const { entries, ...refs } = data, keep = {};
+  for (const [id, r] of Object.entries(records)) if (outbox.includes(id)) keep[id] = r;
+  for (const row of entries) if (!keep[row.id]) keep[row.id] = Object.assign(fromRow(row), { _shed: true, _day: row.shed_day });
+  records = keep; persist();
+  if (JSON.stringify(refs) !== JSON.stringify(shed.refs)) {
+    const first = !shed.refs; shed.refs = refs; saveShed();
+    fillHunterList(); if (first && !editing && !$('tag_no').value) $('tag_no').value = nextTag();
+    refreshForm(); shedHunterHints();
+  }
+}
+// Which kind of account is signed in. Before the shed mode SQL has been run, every account is full access.
+async function checkRole() {
+  const { data, error } = await sb.rpc('my_role');
+  if (error && error.code !== 'PGRST202') throw error;
+  if (!error && !data) throw new Error('this account is not on the ranch\'s approved list');
+  setShed(data === 'shed');
+}
+
 /* ---------- TPWD log ---------- */
 function nextTag() {
-  const nums = live().map(r => r.tag_no).filter(t => /^\d+$/.test(t || '')).map(Number);
+  const nums = [...live().map(r => r.tag_no), ...shedTags()].filter(t => /^\d+$/.test(t || '')).map(Number);
   return nums.length ? String(Math.max(...nums) + 1) : '';
 }
 // Log number: position within its pasture and season, by date then tag.
@@ -431,6 +543,7 @@ function hunterInfo(name) {
 // automatically are replaced when the hunter changes; anything typed by hand is kept.
 let autoFilled = { lic: null, addr: null };
 function applyHunter() {
+  if (shed.on) return shedHunterHints();
   const h = hunterInfo($('hunter').value);
   const lic = $('hunter_license'), addr = $('hunter_address');
   const replaceable = (el, prev) => !el.value.trim() || (prev != null && el.value === prev);
@@ -448,7 +561,7 @@ const pastureOfBlind = b => Object.keys(BLINDS).find(p => BLINDS[p].includes(Str
 function blindsFor(pa) {
   const fixed = pa ? BLINDS[pa] || [] : [...BLINDS.River, ...BLINDS.Trophy].sort((a, b) => a - b);
   const all = Object.values(BLINDS).flat(), n = {};
-  for (const r of live()) if (r.blind && !all.includes(r.blind) && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
+  for (const r of [...live(), ...(shed.on && shed.refs?.blinds || [])]) if (r.blind && !all.includes(r.blind) && (!pa || r.pasture === pa)) n[r.blind] = (n[r.blind] || 0) + 1;
   return [...fixed, ...Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b, undefined, { numeric: true })).slice(0, 4)];
 }
 function renderBlinds() {
@@ -539,8 +652,9 @@ async function uploadPhotos() {
   for (const path of [...photoQ]) {
     const blob = await IDB.get(path).catch(() => null);
     if (blob) {
-      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: true });
-      if (error) throw error;
+      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: !shed.on });
+      // The shed can add photos but not replace them, so a retry of one that did arrive is fine.
+      if (error && !(shed.on && (String(error.statusCode) === '409' || /already exists/i.test(error.message)))) throw error;
       IDB.del(path).catch(() => {});
     }
     photoQ = photoQ.filter(p => p !== path); LS.set(K.photoQ, photoQ);
@@ -560,8 +674,9 @@ function renderBCD() {
   $('bcImg').hidden = !bcdShown;
   $('bcdMissing').hidden = bcdShown;
   $('bcdMissingText').textContent = sb && !user ? 'Sign in on the Setup tab to see the scoring diagram.' : 'Add the B&C scoring diagram picture once. It is stored privately and shows up on every signed-in device.';
-  $('bcdAdd').hidden = !!(sb && !user);
-  $('bcdReplace').hidden = !bcdShown || !!(sb && !user);
+  if (shed.on && user) $('bcdMissingText').textContent = 'The scoring diagram is not on this tablet yet. It loads when there is a signal.';
+  $('bcdAdd').hidden = shed.on || !!(sb && !user);
+  $('bcdReplace').hidden = shed.on || !bcdShown || !!(sb && !user);
 }
 async function loadBCD() {
   if (bcdLoading) return; bcdLoading = true;
@@ -773,6 +888,7 @@ function renderSetup() {
 $('saveSettings').addEventListener('click', () => {
   const r = parseFloat($('st_ratio').value);
   const md = v => /^\d{1,2}-\d{1,2}$/.test(v.trim()) ? v.trim() : null;
+  if (shed.on) { settings.device = $('st_device').value.trim() || DEFAULTS.device; LS.set(K.set, settings); toast('Setup saved on this device'); return; }
   settings = { ratio: r > 0.4 && r < 1 ? r : DEFAULTS.ratio, useRanch: $('st_ranch').checked, rutWt: md($('st_rut_wt').value) || DEFAULTS.rutWt, rutAx: md($('st_rut_ax').value) || DEFAULTS.rutAx, device: $('st_device').value.trim() || DEFAULTS.device };
   LS.set(K.set, settings); renderSetup(); toast('Setup saved on this device');
 });
@@ -802,11 +918,14 @@ const toRow = r => { const o = {}; for (const k of ['id', 'harvest_date', 'speci
 const fromRow = row => Object.assign({}, row, { ran_yards: row.ran_yards == null ? null : +row.ran_yards, photos: Array.isArray(row.photos) ? row.photos : null, shot_yards: row.shot_yards == null ? null : +row.shot_yards, points_r: row.points_r == null ? null : +row.points_r, points_l: row.points_l == null ? null : +row.points_l, weight_live: row.weight_live == null ? null : +row.weight_live, weight_dressed: row.weight_dressed == null ? null : +row.weight_dressed, bc_net: row.bc_net == null ? null : +row.bc_net, bc_gross: row.bc_gross == null ? null : +row.bc_gross, sci_score: row.sci_score == null ? null : +row.sci_score });
 
 async function sync() {
-  pill();
+  pill(); pruneShed();
   if (!sb || !user || syncing || !navigator.onLine) return;
   syncing = true; pill();
   try {
+    await checkRole();
     await uploadPhotos();
+    if (shed.on) { await pushShed([...new Set(outbox)]); await pullShed(); syncErr = ''; return; }
+    await pushShed(outbox.filter(id => records[id]?._shed));
     const ids = [...new Set(outbox)];
     if (ids.length) {
       const rows = ids.map(id => records[id]).filter(Boolean).map(toRow);
@@ -826,14 +945,14 @@ async function sync() {
     persist();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'summary') renderSummary(); if (v === 'map') { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); }
 }
 
 function initCloud() {
   if (!cloudConfigured()) { renderCloud(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
-  sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; renderCloud(); sync(); });
-  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; renderCloud(); if (user && user.id !== was) sync(); });
+  sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; if (!user && shed.device) setShed(true); renderCloud(); sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
   addEventListener('online', sync);
   addEventListener('focus', sync);
   setInterval(sync, 60000);
@@ -847,6 +966,7 @@ $('loginForm').addEventListener('submit', async e => {
   if (error) $('cloudState').textContent = `Sign-in failed: ${error.message}`;
 });
 $('signOut').addEventListener('click', async () => {
+  if (shed.on && !outbox.length && !$('signOut').classList.contains('arm')) { $('signOut').classList.add('arm', 'danger'); $('signOut').textContent = 'Tap again to sign out'; setTimeout(() => { $('signOut').classList.remove('arm', 'danger'); $('signOut').textContent = 'Sign out'; }, 4000); return; }
   if (outbox.length && !$('signOut').classList.contains('arm')) { $('signOut').classList.add('arm', 'danger'); $('signOut').textContent = `${outbox.length} unsynced. Tap again to sign out`; return; }
   $('signOut').classList.remove('arm', 'danger'); $('signOut').textContent = 'Sign out';
   await sb?.auth.signOut();

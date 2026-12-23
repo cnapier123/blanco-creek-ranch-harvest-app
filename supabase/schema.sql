@@ -2,12 +2,15 @@
 -- Paste this whole file into Supabase > SQL Editor > New query, then Run.
 -- Safe to run more than once.
 
--- 1. Who is allowed in. Only these emails can read or change records.
+-- 1. Who is allowed in. Only these emails can use the app.
 create table if not exists public.allowed_users (
   email text primary key,
   name  text,
   added_at timestamptz not null default now()
 );
+-- 'full' sees everything; 'shed' is the limited account for the shed tablet.
+alter table public.allowed_users
+  add column if not exists role text not null default 'full' check (role in ('full', 'shed'));
 alter table public.allowed_users enable row level security;
 -- No policies on allowed_users: the app cannot read or change it. Edit it in the Supabase dashboard only.
 
@@ -21,7 +24,7 @@ create or replace function public.is_ranch_member()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.allowed_users
-    where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    where lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) and role = 'full'
   );
 $$;
 revoke all on function public.is_ranch_member() from public;
@@ -133,3 +136,5 @@ alter table public.harvests
   add column if not exists caliber text,
   add column if not exists shot_placement text,
   add column if not exists ran_yards smallint;
+-- Shed tablet account (role 'shed'): after this file and the photo migration, run
+-- supabase/migrations/20261223170000_shed_mode.sql

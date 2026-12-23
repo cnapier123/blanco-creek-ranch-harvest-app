@@ -25,9 +25,10 @@
 </header>
 <nav class="tabs" id="tabs">
   <a href="#log" data-v="log">Log animal</a>
-  <a href="#records" data-v="records">Records</a>
-  <a href="#map" data-v="map">Map</a>
-  <a href="#summary" data-v="summary">Summary</a>
+  <a class="fullonly" href="#records" data-v="records">Records</a>
+  <a class="fullonly" href="#map" data-v="map">Map</a>
+  <a class="fullonly" href="#summary" data-v="summary">Summary</a>
+  <a class="shedonly" href="#today" data-v="today">Today's entries</a>
   <a href="#setup" data-v="setup">Setup</a>
 </nav>
 <div id="demoNote" class="demo" hidden>Demo mode: entries stay on this device until the cloud database is connected in Setup.</div>
@@ -236,6 +237,18 @@
   <p class="empty" id="r_empty" hidden>No animals logged for this filter yet.</p>
 </section>
 
+<!-- TODAY (shed mode) -->
+<section id="v-today" class="view" hidden>
+  <div class="formhead"><h2>Today's entries</h2></div>
+  <p class="hint"><span id="d_count"></span>. You can fix these until midnight. After that, changes are made by the ranch.</p>
+  <div class="demo late" id="d_late" hidden><span id="d_lateText"></span> <button type="button" class="ghost" id="d_lateOk">OK</button></div>
+  <table class="stack list" id="today">
+    <thead><tr><th>Tag</th><th>Hunter</th><th>Animal</th><th>Age</th><th>Dressed lb</th><th>Live lb</th><th>Pasture</th><th>Score</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty" id="d_empty" hidden>No animals logged yet today.</p>
+</section>
+
 <!-- TPWD FIELD LOG (printable) -->
 <section id="v-tpwd" class="view" hidden>
   <div class="filters noprint">
@@ -311,7 +324,7 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card fullonly">
     <h2>Weight conversion</h2>
     <p>When only one weight is entered, the other is estimated with a dressed-to-live ratio. Once 5 or more animals of a species have both weights entered, the ranch's own average for that species is used.</p>
     <div class="pair">
@@ -321,7 +334,7 @@
     <p class="hint" id="ratioNow"></p>
   </div>
 
-  <div class="card">
+  <div class="card fullonly">
     <h2>Rut dates</h2>
     <p>Animals taken before the peak rut date count as pre-rut and the rest as post-rut, for the weight comparison in Summary.</p>
     <div class="pair">
@@ -330,7 +343,7 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card fullonly">
     <h2>Ranch map</h2>
     <p>The map is kept in the ranch's private storage, so only signed-in people can see it. Choosing a new file replaces it for everyone.</p>
     <label class="btn mapfile">Replace map file<input type="file" id="mapFile2" accept="image/*"></label>
