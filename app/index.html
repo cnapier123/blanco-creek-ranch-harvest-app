@@ -47,6 +47,7 @@
       <div class="seg" id="g-species">
         <label><input type="radio" name="species" id="sp-whitetail" value="whitetail"><span>Whitetail</span></label>
         <label><input type="radio" name="species" id="sp-axis" value="axis"><span>Axis</span></label>
+        <label><input type="radio" name="species" id="sp-pig" value="pig"><span>Pig</span></label>
         <label><input type="radio" name="species" id="sp-other" value="other"><span>Other</span></label>
       </div>
       <input id="species_other" class="txt" placeholder="Which species?" hidden>
@@ -55,8 +56,8 @@
     <fieldset class="row">
       <legend>Sex</legend>
       <div class="seg">
-        <label><input type="radio" name="sex" id="sx-buck" value="buck"><span>Buck</span></label>
-        <label><input type="radio" name="sex" id="sx-doe" value="doe"><span>Doe</span></label>
+        <label><input type="radio" name="sex" id="sx-buck" value="buck"><span id="sxBuckText">Buck</span></label>
+        <label><input type="radio" name="sex" id="sx-doe" value="doe"><span id="sxDoeText">Doe</span></label>
       </div>
     </fieldset>
 
@@ -108,7 +109,7 @@
     </fieldset>
 
     <div class="pair">
-      <label class="fld">Tag or permit no.
+      <label class="fld"><span>Tag or permit no. <small id="tagOpt" hidden>(optional)</small></span>
         <input id="tag_no" inputmode="numeric" autocomplete="off">
         <span class="est" id="tagNote"></span>
       </label>
@@ -219,7 +220,7 @@
 <section id="v-records" class="view" hidden>
   <div class="filters">
     <label class="fld">Season<select id="r_season"></select></label>
-    <label class="fld">Species<select id="r_species"><option value="">All</option><option value="whitetail">Whitetail</option><option value="axis">Axis</option><option value="other">Other</option></select></label>
+    <label class="fld">Species<select id="r_species"><option value="">All</option><option value="whitetail">Whitetail</option><option value="axis">Axis</option><option value="pig">Pig</option><option value="other">Other</option></select></label>
     <label class="fld">Pasture<select id="r_pasture"><option value="">All</option><option>River</option><option>Trophy</option></select></label>
     <label class="fld">Search<input id="r_q" placeholder="Hunter or notes"></label>
   </div>
@@ -276,7 +277,7 @@
 <section id="v-map" class="view" hidden>
   <div class="filters">
     <label class="fld">Season<select id="m_season"></select></label>
-    <label class="fld">Species<select id="m_species"><option value="">All</option><option value="whitetail">Whitetail</option><option value="axis">Axis</option><option value="other">Other</option></select></label>
+    <label class="fld">Species<select id="m_species"><option value="">All</option><option value="whitetail">Whitetail</option><option value="axis">Axis</option><option value="pig">Pig</option><option value="other">Other</option></select></label>
     <label class="fld">Sex<select id="m_sex"><option value="">All</option><option value="buck">Bucks</option><option value="doe">Does</option></select></label>
   </div>
   <div class="mapgrid">
