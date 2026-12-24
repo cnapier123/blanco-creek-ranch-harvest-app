@@ -146,3 +146,4 @@ alter table public.harvests
 -- Shed tablet account (role 'shed'): after this file and the photo migration, run
 -- supabase/migrations/20261223170000_shed_mode.sql
 -- and then supabase/migrations/20261224180000_shed_tpwd_log.sql
+-- and then supabase/migrations/20261224200000_tag_sets.sql (also needed for the Whitetail tags boxes in Setup)

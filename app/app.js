@@ -8,7 +8,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1', quota: 'bcr.quotas.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1', quota: 'bcr.quotas.v1', tags: 'bcr.tagsets.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
@@ -26,7 +26,7 @@ let records = LS.get(K.rec, {});
 let outbox = LS.get(K.out, []);
 let settings = Object.assign({}, DEFAULTS, LS.get(K.set, {}));
 let editing = null;
-let draftId = null, formPhotos = [], photoWarned = false;
+let draftId = null, formPhotos = [], photoWarned = false, tagWarned = '';
 let photoQ = LS.get(K.photoQ, []);
 let sb = null, user = null, syncing = false, syncErr = '';
 // Shed mode: set when the signed-in account has the 'shed' role, and remembered so the tablet opens
@@ -227,8 +227,7 @@ function refreshForm() {
   renderBlinds();
   $('shotLive').textContent = [radio('weapon'), $('shot_yards').value.trim() && $('shot_yards').value.trim() + ' yd', radio('placement')].filter(Boolean).join(' · ');
   $('caliberList').innerHTML = [...new Set([...live().map(r => r.caliber), ...(shed.on && shed.refs?.calibers || [])].filter(Boolean))].sort().map(c => `<option value="${esc(c)}">`).join('');
-  const tag = $('tag_no').value.trim(), dup = tag && live().find(r => r.tag_no === tag && r.id !== editing);
-  $('tagNote').textContent = dup ? `Tag already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'})` : tag && shedTags().includes(tag) && tag !== records[editing]?.tag_no ? 'Tag already used' : !tag && nextTag() ? `Next tag: ${nextTag()}` : '';
+  refreshTag();
   $('bcBox').hidden = !(sp === 'whitetail' && sx === 'buck');
   $('sciBox').hidden = !(sp === 'axis' && sx === 'buck');
   const req = bcRequired();
@@ -270,11 +269,10 @@ $('f').addEventListener('change', refreshForm);
 
 function resetForm() {
   editing = null;
-  draftId = uuid(); formPhotos = []; photoWarned = false;
+  draftId = uuid(); formPhotos = []; photoWarned = false; tagWarned = ''; autoTag = autoTagFor = '';
   $('f').reset();
   $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
   $('harvest_date').value = today();
-  $('tag_no').value = nextTag() || '';
   $('formTitle').textContent = 'Log an animal';
   $('cancelEdit').hidden = true;
   $('delBtn').hidden = true;
@@ -328,7 +326,7 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 $('f').addEventListener('submit', e => {
   e.preventDefault();
   const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
-  const miss = (pig ? [!date && 'date'] : [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', !$('tag_no').value.trim() && 'the tag number']).filter(Boolean);
+  const miss = (pig ? [!date && 'date'] : [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', sp === 'whitetail' && !$('tag_no').value.trim() && 'the tag number']).filter(Boolean);
   if (!pig) for (const [id, l] of [['shot_yards', 'shot distance'], ['ran_yards', 'how far it ran']]) if ($(id).value.trim() && !/^\d{1,4}$/.test($(id).value.trim())) miss.push(l + ' as a whole number of yards');
   for (const id of ['points_r', 'points_l']) if (!pig && sx === 'buck' && $(id).value.trim() && !/^\d{1,2}$/.test($(id).value.trim())) miss.push('points as whole numbers');
   let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
@@ -341,6 +339,9 @@ $('f').addEventListener('submit', e => {
     if (need.length) { miss.push('the B&C score (at least ' + need.join(' and ') + ')'); $('bcBox').open = true; }
   }
   if (miss.length) { $('formErr').textContent = 'Please add ' + miss.join(', ') + '.'; return; }
+  // A tag that looks wrong stops the first tap only, so the deer can always be saved. A record whose tag was not touched is left alone.
+  const was = records[editing], tagBad = !pig && !(was && was.tag_no === $('tag_no').value.trim() && was.species === sp && was.sex === sx && was.pasture === pa) && tagProblem();
+  if (tagBad && tagWarned !== tagBad) { tagWarned = tagBad; $('formErr').textContent = `${tagBad} Fix it, or tap Save again to save it anyway.`; $('tag_no').scrollIntoView({ block: 'center' }); return; }
   if (!pig && sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';
 
@@ -411,7 +412,7 @@ function fillSeason(sel, withAll) {
 function filtered() {
   const se = $('r_season').value, sp = $('r_species').value, pa = $('r_pasture').value, q = $('r_q').value.trim().toLowerCase();
   return live().filter(r => (!se || seasonOf(r.harvest_date) === se) && isSpecies(r, sp) && (!pa || r.pasture === pa) &&
-    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''}`.toLowerCase().includes(q)))
+    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''} ${ranchNo(r)}`.toLowerCase().includes(q)))
     .sort((a, b) => b.harvest_date.localeCompare(a.harvest_date) || b.created_at.localeCompare(a.created_at));
 }
 const scoreText = r => r.bc_net != null ? `B&C ${eighths(r.bc_net)}` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
@@ -422,7 +423,7 @@ function renderList() {
   $('r_count').textContent = `${rows.length} animal${rows.length === 1 ? '' : 's'}`;
   $('r_empty').hidden = rows.length > 0;
   $('list').querySelector('tbody').innerHTML = rows.map(r => `<tr>
-    <td>${logNo(r) || ''}</td><td>${esc(r.tag_no || '')}</td>
+    <td>${logNo(r) || ''}</td><td>${tagCell(r)}</td>
     <td>${esc(r.harvest_date)}</td><td>${esc(r.hunter || '')}</td>
     <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}${r.photos?.length ? `<span class="tag">${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span>` : ''}</td>
     <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
@@ -435,7 +436,7 @@ $('list').addEventListener('click', e => { const b = e.target.closest('.edit'); 
 const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'blind', 'shot_yards', 'shot_time', 'weapon', 'caliber', 'shot_placement', 'ran_yards', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
 function csv() {
   const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-  return [COLS.concat('rut').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '').join(','))].join('\n');
+  return [COLS.concat('rut', 'ranch_no').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '', ranchNo(r)).join(','))].join('\n');
 }
 $('copyCsv').addEventListener('click', async () => { try { await navigator.clipboard.writeText(csv()); toast('CSV copied'); } catch { toast('Copy was blocked on this device'); } });
 $('dlCsv').addEventListener('click', () => {
@@ -560,6 +561,123 @@ async function pullQuotas() {
   } catch {}
 }
 
+/* ---------- whitetail tags ---------- */
+// The state issues whitetail tags in four numbered sets a season, one for each pasture and sex. The first and last
+// tag of each set are entered in Setup. The ranch numbers its sheets in the same order, so Buck # and Doe # are
+// worked out from the tag: the first tag in a set is #1. Until a set is entered, the next tag comes from the
+// tags already logged for that pasture and sex, and there is no Buck # or Doe #.
+const TAG_SEX = { buck: 'bucks', doe: 'does' };
+let tagSets = LS.get(K.tags, []); // rows of the tag_sets table
+let tagsDirty = false, tagsNoTable = false;
+const setName = s => `${s.pasture} ${TAG_SEX[s.sex]}`;
+const isNum = t => /^\d+$/.test(t || '');
+const setsIn = season => (shed.on ? shed.refs?.tag_sets || [] : tagSets).filter(s => s.first_tag != null && s.season_start === parseInt(season, 10));
+const setOf = (tag, season) => isNum(tag) && setsIn(season).find(s => +tag >= s.first_tag && +tag <= s.last_tag) || null;
+function ranchNo(r) {
+  const s = r.species === 'whitetail' && r.harvest_date && setOf(r.tag_no, seasonOf(r.harvest_date));
+  return s ? `${s.sex === 'buck' ? 'Buck' : 'Doe'} #${+r.tag_no - s.first_tag + 1}` : '';
+}
+const tagCell = r => esc(r.tag_no || '') + (ranchNo(r) ? `<small class="ranchno">${ranchNo(r)}</small>` : '');
+
+const formAnimal = () => ({ species: radio('species'), sex: radio('sex'), pasture: radio('pasture'), age: radio('age'), harvest_date: $('harvest_date').value || today(), tag_no: $('tag_no').value.trim() });
+function nextTag() {
+  const a = formAnimal(), season = seasonOf(a.harvest_date);
+  if (a.species !== 'whitetail' || !a.sex || !a.pasture) return '';
+  const mine = s => s.pasture === a.pasture && s.sex === a.sex, set = setsIn(season).find(mine);
+  // The shed tablet holds only its own entries, so the database sends it the season's other whitetail tags.
+  const used = [...live().filter(r => r.species === 'whitetail' && r.id !== editing && seasonOf(r.harvest_date) === season),
+    ...(shed.on && season === seasonOf(today()) && shed.refs?.tag_use || [])].filter(r => isNum(r.tag_no));
+  const nums = used.filter(r => set ? setOf(r.tag_no, season) === set : mine(r) && !setOf(r.tag_no, season)).map(r => +r.tag_no);
+  if (!set) return nums.length && !setOf(String(Math.max(...nums) + 1), season) ? String(Math.max(...nums) + 1) : '';
+  const next = nums.length ? Math.max(...nums) + 1 : set.first_tag;
+  if (next <= set.last_tag) return String(next);
+  for (let t = set.first_tag; t <= set.last_tag; t++) if (!nums.includes(t)) return String(t); // one skipped earlier
+  return '';
+}
+// What looks wrong with the tag in the form, or ''.
+function tagProblem() {
+  const a = formAnimal(), tag = a.tag_no, season = seasonOf(a.harvest_date);
+  if (!tag) return '';
+  const dup = live().find(r => r.tag_no === tag && r.id !== editing);
+  if (dup) return `Tag ${tag} was already used on ${dup.harvest_date} (${dup.hunter || 'no hunter'}).`;
+  if (shedTags().includes(tag) && tag !== records[editing]?.tag_no) return `Tag ${tag} was already used.`;
+  const s = setOf(tag, season);
+  if (a.species !== 'whitetail') return s && a.species ? `Tag ${tag} is a whitetail tag, from the ${setName(s)} set.` : '';
+  if (!a.pasture || !a.sex) return '';
+  const own = setsIn(season).find(x => x.pasture === a.pasture && x.sex === a.sex);
+  // A buck fawn has no hardened antlers, so it takes an antlerless (doe) tag.
+  if (s && s !== own && !(s.pasture === a.pasture && s.sex === 'doe' && a.age === '0.5')) return `Tag ${tag} is from the ${setName(s)} set, not ${a.pasture} ${TAG_SEX[a.sex]}.`;
+  if (!s && own) return `Tag ${tag} is not in the ${setName(own)} set (${own.first_tag} to ${own.last_tag}).`;
+  return '';
+}
+// Fills in the next tag once the species, sex and pasture are picked, and again if they change. A tag typed by
+// hand is never replaced, and neither is a suggestion someone may already have checked against the real tag.
+let autoTag = '', autoTagFor = '';
+function refreshTag() {
+  const a = formAnimal(), box = $('tag_no'), key = [a.species, a.sex, a.pasture, seasonOf(a.harvest_date)].join('|');
+  if (!editing && box.value === autoTag && (key !== autoTagFor || !autoTag) && document.activeElement !== box) { box.value = autoTag = nextTag(); autoTagFor = key; }
+  const tag = box.value.trim(), bad = a.species === 'pig' ? '' : tagProblem(), no = ranchNo(formAnimal()), next = tag ? '' : nextTag();
+  $('tagOpt').hidden = !a.species || a.species === 'whitetail';
+  $('tagNote').classList.toggle('bad', !!bad);
+  $('tagNote').textContent = bad || (tag ? [no && `${a.pasture} ${no}`.trim(), tag === autoTag && 'Suggested. Check it against the tag on the deer'].filter(Boolean).join('. ') : next && `Next tag: ${next}`);
+}
+
+function renderTagForm(force) {
+  const canEdit = !sb || !!user;
+  $('tagSave').disabled = !canEdit;
+  if (!canEdit) $('tagFormNote').textContent = 'Sign in above to change tags.';
+  else if (tagsNoTable) $('tagFormNote').textContent = 'Tag numbers can\'t be saved yet: the tags table still has to be added in Supabase.';
+  else if (!tagsDirty) $('tagFormNote').textContent = '';
+  if (!force && (tagsDirty || $('tagForm').contains(document.activeElement))) return; // don't disturb someone typing
+  const sel = $('g_season'), cur = seasonOf(today()), v = sel.value || cur;
+  sel.innerHTML = [...new Set([seasonOf(`${parseInt(cur, 10) + 1}-07-01`), ...seasons()])].map(s => `<option>${s}</option>`).join('');
+  sel.value = v;
+  $('tagRows').innerHTML = PASTURES.flatMap(p => Object.keys(TAG_SEX).map(sex => {
+    const s = tagSets.find(x => x.season_start === parseInt(v, 10) && x.pasture === p && x.sex === sex), Name = sex === 'buck' ? 'Buck' : 'Doe';
+    const box = (k, l) => `<label class="fld">${l}<input inputmode="numeric" autocomplete="off" id="g_${p}_${sex}_${k}" value="${s?.[k + '_tag'] ?? ''}" placeholder="Not set"></label>`;
+    return `<fieldset class="row tagset" data-p="${p}" data-sex="${sex}"><legend>${p} ${TAG_SEX[sex]}</legend><div class="pair">${box('first', `Tag on ${Name} #1`)}${box('last', `Tag on the last ${Name} #`)}</div><span class="est"></span></fieldset>`;
+  })).join('');
+  tagCounts();
+}
+const readTagRows = () => [...$('tagRows').children].map(f => { const [a, b] = [...f.querySelectorAll('input')].map(i => i.value.trim()); return { f, a, b, pasture: f.dataset.p, sex: f.dataset.sex }; });
+function tagCounts() {
+  for (const { f, a, b, sex } of readTagRows()) f.querySelector('.est').textContent = isNum(a) && isNum(b) && +b >= +a ? `${b - a + 1} tags: ${sex === 'buck' ? 'Buck' : 'Doe'} #1 to #${b - a + 1}` : '';
+}
+$('g_season').addEventListener('change', () => { tagsDirty = false; renderTagForm(true); });
+$('tagRows').addEventListener('input', () => { tagsDirty = true; tagCounts(); });
+$('tagForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const rows = readTagRows(), note = $('tagFormNote'), full = rows.filter(x => x.a || x.b);
+  const wrong = full.find(x => !/^\d{1,9}$/.test(x.a) || !/^\d{1,9}$/.test(x.b) || +x.b < +x.a || x.b - x.a > 999);
+  if (wrong) { note.textContent = `Check ${setName(wrong)}: enter the first and last tag as whole numbers, or leave both blank.`; return; }
+  const clash = full.flatMap((x, i) => full.slice(i + 1).map(y => [x, y])).find(([x, y]) => +x.a <= +y.b && +y.a <= +x.b);
+  if (clash) { note.textContent = `${setName(clash[0])} and ${setName(clash[1])} share some of the same tag numbers. Check them against the sheets.`; return; }
+  const season_start = parseInt($('g_season').value, 10);
+  const vals = rows.map(x => ({ season_start, pasture: x.pasture, sex: x.sex, first_tag: x.a ? +x.a : null, last_tag: x.b ? +x.b : null }));
+  $('tagSave').disabled = true;
+  try {
+    if (sb) {
+      if (!navigator.onLine) throw new Error('this needs a signal');
+      const { error } = await sb.from('tag_sets').upsert(vals);
+      if (error) throw quotaMissing(error) ? new Error('the tags table still has to be added in Supabase') : error;
+    }
+    tagSets = [...tagSets.filter(s => s.season_start !== season_start), ...vals.filter(s => s.first_tag != null)];
+    LS.set(K.tags, tagSets); tagsDirty = false; tagsNoTable = false;
+    renderTagForm(true); refreshTag(); toast('Tag numbers saved');
+  } catch (err) { note.textContent = `Not saved: ${err.message || 'try again'}`; }
+  $('tagSave').disabled = false;
+});
+// Kept apart from the harvest sync, like the quotas.
+async function pullTagSets() {
+  try {
+    const { data, error } = await sb.from('tag_sets').select('season_start,pasture,sex,first_tag,last_tag');
+    if (error) { tagsNoTable = quotaMissing(error); return; }
+    tagsNoTable = false;
+    tagSets = data.filter(s => s.first_tag != null);
+    LS.set(K.tags, tagSets);
+  } catch {}
+}
+
 /* ---------- summary ---------- */
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 function bars(items, unit) {
@@ -655,7 +773,7 @@ function renderToday() {
   $('d_count').textContent = `${rows.length} animal${rows.length === 1 ? '' : 's'} logged on this tablet`;
   $('d_empty').hidden = rows.length > 0; $('today').hidden = !rows.length;
   $('today').querySelector('tbody').innerHTML = rows.map(r => `<tr>
-    <td>${esc(r.tag_no || '')}</td><td>${esc(r.hunter || '')}</td>
+    <td>${tagCell(r)}</td><td>${esc(r.hunter || '')}</td>
     <td><b>${esc(animalLabel(r))}</b>${r.lactating ? '<span class="tag">Lactating</span>' : ''}${outbox.includes(r.id) ? '<span class="tag">Not synced</span>' : ''}${r.photos?.length ? `<span class="tag">${r.photos.length} photo${r.photos.length > 1 ? 's' : ''}</span>` : ''}</td>
     <td>${esc(r.age || '')}</td><td>${esc(wTxt(r, 'weight_dressed'))}</td><td>${esc(wTxt(r, 'weight_live'))}</td>
     <td>${esc(r.pasture)}</td><td>${esc(scoreText(r))}</td>
@@ -692,8 +810,8 @@ async function pullShed() {
   for (const row of entries) if (!keep[row.id]) keep[row.id] = Object.assign(fromRow(row), { _shed: true, _day: row.shed_day });
   records = keep; persist();
   if (JSON.stringify(refs) !== JSON.stringify(shed.refs)) {
-    const first = !shed.refs; shed.refs = refs; saveShed();
-    fillHunterList(); if (first && !editing && !$('tag_no').value) $('tag_no').value = nextTag();
+    shed.refs = refs; saveShed();
+    fillHunterList();
     refreshForm(); shedHunterHints();
   }
 }
@@ -706,10 +824,6 @@ async function checkRole() {
 }
 
 /* ---------- TPWD log ---------- */
-function nextTag() {
-  const nums = [...live().map(r => r.tag_no), ...shedTags()].filter(t => /^\d+$/.test(t || '')).map(Number);
-  return nums.length ? String(Math.max(...nums) + 1) : '';
-}
 // Log number: position within its pasture and season, by date then tag.
 function logNo(r) {
   if (!r.pasture || !r.harvest_date || isPig(r)) return null; // pigs are not on the TPWD log
@@ -1128,11 +1242,11 @@ function pill() {
 function renderCloud() {
   pill();
   $('demoNote').hidden = cloudConfigured();
-  if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; renderQuotaForm(); return; }
+  if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; renderQuotaForm(); renderTagForm(); return; }
   $('loginForm').hidden = !!user; $('signedInBar').hidden = !user;
   $('cloudState').textContent = user ? (syncErr ? `Last sync failed: ${syncErr}` : 'Signed in. Entries sync automatically.') : 'Sign in with the ranch account to sync entries.';
   $('whoami').textContent = user ? user.email : '';
-  renderQuotaForm();
+  renderQuotaForm(); renderTagForm();
 }
 $('syncPill').addEventListener('click', () => { location.hash = '#setup'; });
 
@@ -1165,10 +1279,10 @@ async function sync() {
       if (data.length < 500) break;
     }
     persist();
-    await pullQuotas();
+    await pullQuotas(); await pullTagSets();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); if (v === 'tpwd' && shed.on && user) loadShedLog(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) { renderPhotos(); refreshTag(); } loadBCD(); if (v === 'tpwd' && shed.on && user) loadShedLog(); }
 }
 
 function initCloud() {

@@ -199,3 +199,5 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 .pad button:active,.pad .padfr button.on{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
 .pad [data-k=next]{grid-row:span 2}.pad [data-k="0"]{grid-column:span 2}.pad [data-k=done],.pad [data-k=next],.pad [data-k=back]{background:var(--band);color:#fff;font-size:18px}.pad button:disabled{opacity:.45}
 .noclass{margin:16px 0 0;font:600 18px Barlow,sans-serif;color:var(--bad)}
+.est.bad{color:var(--bad);font-weight:600}
+.ranchno{display:block;color:var(--mute);font-weight:500;white-space:nowrap}
