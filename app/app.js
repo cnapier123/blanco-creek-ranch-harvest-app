@@ -280,6 +280,7 @@ function resetForm() {
   $('saveBtn').textContent = 'Save animal';
   $('formErr').textContent = ''; $('hunterNote').textContent = '';
   autoFilled = { lic: null, addr: null };
+  clearScanMarks();
   fillHunterList();
   refreshForm();
   if (shed.on) applyHunter();
@@ -342,6 +343,8 @@ $('f').addEventListener('submit', e => {
   // A tag that looks wrong stops the first tap only, so the deer can always be saved. A record whose tag was not touched is left alone.
   const was = records[editing], tagBad = !pig && !(was && was.tag_no === $('tag_no').value.trim() && was.species === sp && was.sex === sx && was.pasture === pa) && tagProblem();
   if (tagBad && tagWarned !== tagBad) { tagWarned = tagBad; $('formErr').textContent = `${tagBad} Fix it, or tap Save again to save it anyway.`; $('tag_no').scrollIntoView({ block: 'center' }); return; }
+  const unchecked = uncheckedLabels();
+  if (unchecked.length && !scanWarned) { scanWarned = true; $('formErr').textContent = `Hard to read on the paper: ${unchecked.join(', ')}. Check against the paper, then tap Save again.`; document.querySelector('#f .check').scrollIntoView({ block: 'center' }); return; }
   if (!pig && sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';
 
@@ -384,6 +387,7 @@ $('f').addEventListener('submit', e => {
   persist();
   toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : rec.weight_live ? `, ${Math.round(rec.weight_live)} lb live` : ''}`);
   resetForm();
+  renderScan();
   sync();
 });
 function round3(x) { return Math.round(x * 1000) / 1000; }
@@ -748,7 +752,7 @@ function shedHunterHints() {
 // Switches this device in or out of shed mode. Entries still waiting to upload are always kept.
 function setShed(on) {
   if (shed.on === on) return;
-  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog();
+  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog(); dropScan();
   for (const id of Object.keys(records)) if (!outbox.includes(id)) delete records[id];
   LS.set(K.pull, '1970-01-01T00:00:00Z');
   if (on) {
@@ -994,6 +998,210 @@ async function uploadPhotos() {
     photoQ = photoQ.filter(p => p !== path); LS.set(K.photoQ, photoQ);
   }
 }
+
+/* ---------- fill in from a paper form ---------- */
+// A photo of a score sheet or TPWD log page goes to the read-form function in Supabase, which sends back what is
+// written on it. It fills the form and never saves by itself. Neither the photo nor the reading is kept: both
+// can hold hunters' licenses and addresses.
+let scan = null;        // { form, pasture, animals } from the last photo, while there are lines left to use
+let scanFilled = {};    // box or button group -> the value the photo put there
+let scanNotes = null;   // what to tell the person about the last fill
+let scanWarned = false, scanBusy = false, scanErr = '', scanRun = 0;
+const SCAN_FORMS = { buck_sheet: 'buck score sheet', doe_sheet: 'doe score sheet', tpwd_log: 'TPWD log' };
+const scanHolder = key => $(key) ? $(key).closest('td, .fld') : document.querySelector(`input[name=${key}]`).closest('fieldset');
+const uncheckedLabels = () => [...document.querySelectorAll('#f .check')].map(e => e.dataset.scan);
+function clearScanMarks() {
+  for (const e of document.querySelectorAll('#f .check')) e.classList.remove('check');
+  scanFilled = {}; scanNotes = null; scanWarned = false; scanErr = '';
+  renderScan();
+}
+function dropScan() { scan = null; scanRun++; clearScanMarks(); }
+
+// "17 3/8", "17" or "17.25". Anything else is left for the person: "17-3" would otherwise be added up as 20.
+function scanInches(s) {
+  s = s.trim().replace(/["”]/g, '').replace(/^(\d+)-(\d+\/\d+)$/, '$1 $2');
+  return /^(\d{1,2}(\.\d+)?|(\d{1,2} )?\d{1,2}\/(2|4|8|16))$/.test(s) && parseIn(s) < 60 ? s : null;
+}
+// The form's ages are half years, so a plain 5 on the paper is 5.5.
+function scanAge(s) {
+  if (/fawn/i.test(s)) return { age: '0.5', guess: true };
+  const m = s.replace(/½|\s*1\/2/, '.5').match(/^\D*(\d{1,2})(\.5)?\s*(\+|y.*)?$/i);
+  return m ? { age: +m[1] >= 7 ? '7.5+' : m[1] + '.5', guess: !m[2] } : null;
+}
+function scanSpecies(s, sheet) {
+  if (sheet || /^\s*(wtd?|white.*)\s*$/i.test(s)) return 'whitetail';
+  return !s.trim() ? '' : /axis/i.test(s) ? 'axis' : isPig({ species: 'other', species_other: s }) ? 'pig' : 'other';
+}
+// Letters that differ between two names, to spot a misread one.
+function nameGap(a, b) {
+  let row = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length];
+}
+// The sheet's own totals catch a misread measurement. Sheets differ on whether abnormal points are added in, so either is fine.
+function scanTotals(a, m) {
+  const sc = bcScore(m), out = [], near = (t, ...xs) => xs.some(x => Math.abs(t - x) < 0.07);
+  if (!sc) return out;
+  const paper = s => { const v = scanInches(s); return v ? parseIn(v) : null; };
+  const er = nz(m.R_E), el = nz(m.L_E), r = paper(a.total_right), l = paper(a.total_left);
+  const g = /^\d{1,3}( \d\/8|\.\d+)?$/.test(a.grand_total.trim()) ? parseIn(a.grand_total) : null;
+  const say = (what, p, x) => out.push(`${what} on the paper is ${eighths(p)}, but the measurements read from it add up to ${eighths(x)}. Look for a wrong one.`);
+  if (r != null && !near(r, sc.c1, sc.c1 + er)) say('The right antler total', r, sc.c1);
+  if (l != null && !near(l, sc.c2, sc.c2 + el)) say('The left antler total', l, sc.c2);
+  if (g != null && !near(g, sc.gross, sc.gross + er + el, sc.gross - er - el, sc.net, sc.c1 + sc.c2, sc.c1 + sc.c2 + er + el)) say('The grand total', g, sc.gross);
+  return out;
+}
+
+function fillFromScan(a) {
+  const sheet = scan.form !== 'tpwd_log', unsure = new Set(a.unsure), notes = [], kept = [], lost = [];
+  // A second photo of the same deer adds to the first. A different deer replaces what the last photo filled in.
+  const tag = a.tag.replace(/\D/g, '');
+  if (Object.keys(scanFilled).length && (tag || !sheet) && tag !== (scanFilled.tag_no || '')) {
+    for (const [k, v] of Object.entries(scanFilled)) {
+      if ($(k)) { if ($(k).value.trim() === v) $(k).value = k === 'harvest_date' ? today() : ''; }
+      else if (radio(k) === v) setRadio(k, '');
+    }
+    clearScanMarks();
+  }
+  scanWarned = false; fillHunterList();
+  const replaceable = { tag_no: autoTag, harvest_date: editing ? null : today(), hunter_license: autoFilled.lic, hunter_address: autoFilled.addr };
+  // Puts one value in the form, unless a person already entered something else there.
+  const put = (key, value, label, check) => {
+    if (!value) return;
+    const box = $(key), now = box ? box.value.trim() : radio(key);
+    if (now && now !== scanFilled[key] && now !== replaceable[key]) { if (now !== value) kept.push(`${label} (the paper says ${value})`); return; }
+    if (box) box.value = value; else setRadio(key, value);
+    scanFilled[key] = value;
+    const holder = scanHolder(key);
+    holder.classList.toggle('check', !!check); holder.dataset.scan = label;
+  };
+  const species = scanSpecies(a.species, sheet), sex = scan.form === 'buck_sheet' ? 'buck' : scan.form === 'doe_sheet' ? 'doe' : a.sex;
+  put('species', species, 'species', unsure.has('species'));
+  if (species === 'other') put('species_other', a.species.trim(), 'species name', unsure.has('species'));
+  put('sex', sex, 'sex', unsure.has('sex'));
+  put('pasture', scan.pasture, 'pasture');
+  put('tag_no', tag, 'tag number', unsure.has('tag'));
+  if (tag) autoTag = '';
+
+  if (a.date) {
+    const ok = /^\d{4}-\d\d-\d\d$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) && a.date <= today();
+    if (ok) put('harvest_date', a.date, 'date', unsure.has('date') || seasonOf(a.date) !== seasonOf(today())); else lost.push('date');
+  } else if (!editing) notes.push('No date of kill on the paper, so check the date below.');
+  if (a.age.trim()) {
+    const g = scanAge(a.age);
+    if (g) { put('age', g.age, 'age', g.guess || unsure.has('age')); if (g.guess) notes.push(`Age is "${a.age.trim()}" on the paper and was set to ${g.age}.`); } else lost.push('age');
+  }
+  if (a.weight.trim()) {
+    const w = a.weight.match(/\d{1,3}(\.\d)?/)?.[0];
+    if (!w || !(+w > 0)) lost.push('weight');
+    else {
+      put(a.weight_kind === 'live' ? 'w_live' : 'w_dressed', w, 'weight', !a.weight_kind || unsure.has('weight'));
+      if (!a.weight_kind) notes.push(`The paper doesn't say if ${w} lb is live or field dressed. It was entered as field dressed.`);
+    }
+  }
+
+  const name = a.hunter.trim().replace(/\s+/g, ' ');
+  if (name) {
+    const known = [...$('hunterList').options].map(o => o.value), same = known.find(k => sameName(k, name));
+    const close = !same && known.find(k => nameGap(k.toLowerCase(), name.toLowerCase()) <= 2);
+    put('hunter', same || name, 'hunter', close || unsure.has('hunter'));
+    if (close) notes.push(`The hunter reads as "${name}". The ranch has "${close}" on file.`);
+  }
+  put('hunter_license', a.license.trim(), 'license number', unsure.has('license'));
+  put('hunter_address', a.address.trim(), 'address', unsure.has('address'));
+  applyHunter();
+
+  if (sex === 'buck' && species !== 'pig') for (const [side, id, v] of [['right', 'points_r', a.points_right], ['left', 'points_l', a.points_left]]) {
+    if (!v.trim()) continue;
+    if (!/^\d{1,2}$/.test(v.trim())) { lost.push(`points, ${side}`); continue; }
+    put(id, v.trim(), `points, ${side}`, unsure.has('points_' + side));
+    if (sheet) put(side === 'right' ? 'bc_R_A' : 'bc_L_A', v.trim(), `A ${side}`);
+  }
+  if (scan.form === 'buck_sheet') {
+    const m = {};
+    const measure = (key, v, label, check) => {
+      if (!v.trim()) return;
+      const x = scanInches(v);
+      if (!x) { lost.push(label); return; }
+      m[key] = x; put('bc_' + key, x, label, check);
+    };
+    measure('D', a.inside_spread, 'D inside spread', unsure.has('inside_spread'));
+    for (const { line, right, left } of a.measurements) {
+      const code = BC_ROWS.find(([k]) => k === line)?.[1]; if (!code) continue;
+      measure('R_' + line, right, `${code} right`, unsure.has(line)); measure('L_' + line, left, `${code} left`, unsure.has(line));
+    }
+    for (const [key, l, side] of [['R_E', a.abnormal_right, 'right'], ['L_E', a.abnormal_left, 'left']]) {
+      const xs = l.filter(x => x.trim()).map(scanInches);
+      if (xs.includes(null)) lost.push(`E ${side}`);
+      else if (xs.length) measure(key, eighths(xs.reduce((t, x) => t + parseIn(x), 0)), `E ${side}`, unsure.has('abnormal'));
+    }
+    $('bcBox').open = true;
+    notes.push(...scanTotals(a, m));
+  }
+  if (lost.length) notes.push(`Could not be read, so type in: ${lost.join(', ')}.`);
+  if (kept.length) notes.push(`Kept what was already entered: ${kept.join('; ')}.`);
+  refreshForm();
+  const check = uncheckedLabels();
+  if (check.length) notes.unshift(`Marked in red to check: ${check.join(', ')}.`);
+  scanNotes = notes; $('formErr').textContent = '';
+  renderScan();
+}
+
+const scanLogged = tag => !!tag && (live().some(r => r.tag_no === tag) || shedTags().includes(tag));
+function renderScan() {
+  $('scanBtn').classList.toggle('busy', scanBusy); $('scanInput').disabled = scanBusy;
+  $('scanBtnText').textContent = scanBusy ? 'Reading the form…' : scanNotes || scan ? 'Take another form photo' : 'Fill in from a paper form';
+  $('scanNote').innerHTML = scanErr ? `<p class="err">${esc(scanErr)}</p>` : scanBusy ? '<p class="hint">This can take up to a minute.</p>'
+    : scanNotes ? `<div class="found"><p>Filled in from the paper. Check every box before you save.</p>${scanNotes.length ? `<ul>${scanNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>` : '';
+  $('scanList').innerHTML = !scan || scanBusy ? '' : `<div class="found"><div class="formhead"><p>${scan.form === 'tpwd_log' ? `TPWD log${scan.pasture ? `, ${esc(scan.pasture)} pasture` : ''}. Tap an animal to fill it in.` : `Tap to use this ${SCAN_FORMS[scan.form]}.`}</p><button type="button" class="ghost" data-done>Done</button></div>
+    <ul class="taken">${scan.animals.map((a, i) => { const tag = a.tag.replace(/\D/g, ''), done = scanLogged(tag); return `<li><button type="button" data-i="${i}"${done ? ' disabled' : ''}><b>${tag ? `Tag ${esc(tag)}` : 'No tag number'}${done ? '<span class="tag">Already logged</span>' : ''}</b><span>${esc([a.species, a.sex, a.date, a.hunter].filter(Boolean).join(' · '))}</span></button></li>`; }).join('')}</ul></div>`;
+}
+$('scanList').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.done != null) { scan = null; renderScan(); return; }
+  fillFromScan(scan.animals[+b.dataset.i]);
+  if (scan.animals.length === 1) { scan = null; renderScan(); }
+  $('scanBox').scrollIntoView({ block: 'start' });
+});
+// Once a person changes a marked box, it counts as checked.
+$('f').addEventListener('input', e => e.target.closest('.check')?.classList.remove('check'));
+
+async function readForm(file) {
+  if (!user) throw new Error('Sign in on the Setup tab first.');
+  if (!navigator.onLine) throw new Error('Reading a form needs a signal. Type it in, or pick the photo again later.');
+  let image;
+  try {
+    const blob = await shrink(file, 2100);
+    image = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+  } catch { throw new Error('That photo could not be opened. Take it again.'); }
+  const { data, error } = await sb.functions.invoke('read-form', { body: { image } });
+  if (!error) {
+    if (!SCAN_FORMS[data?.form] || !data.animals?.length) throw new Error('No filled-in ranch form was found in that photo. Lay the page flat, get all of it in the picture, and try again.');
+    return data;
+  }
+  const status = error.context?.status, code = await error.context?.json?.().then(j => j.error, () => '');
+  throw new Error(status === 404 || code === 'not_set_up' ? 'Reading paper forms is not turned on, or its account needs attention. Tell the ranch office, and type this one in.'
+    : status === 401 ? 'This account could not be checked. Sign in again on the Setup tab.'
+    : status ? 'The form could not be read. Try again, or type it in.' : 'No answer from the form reader. Check the signal and try again, or type it in.');
+}
+$('scanInput').addEventListener('change', async e => {
+  const file = e.target.files?.[0]; e.target.value = '';
+  if (!file || scanBusy) return;
+  const run = ++scanRun, forEntry = editing || draftId;
+  scanBusy = true; scanErr = ''; scan = null; renderScan();
+  try {
+    const got = await readForm(file);
+    if (run !== scanRun) return; // signed out meanwhile
+    scan = got; scanBusy = false;
+    // One animal fills in right away. If another entry was opened while waiting, it is offered instead.
+    if (got.animals.length === 1 && got.form !== 'tpwd_log' && forEntry === (editing || draftId)) { fillFromScan(got.animals[0]); scan = null; }
+  } catch (err) { if (run === scanRun) scanErr = err.message; }
+  finally { scanBusy = false; renderScan(); }
+});
 
 /* ---------- B&C diagram ---------- */
 // The scoring diagram is Boone and Crockett's artwork, so like the ranch map it is never part of the
@@ -1241,6 +1449,7 @@ function pill() {
 }
 function renderCloud() {
   pill();
+  $('scanBox').hidden = !cloudConfigured();
   $('demoNote').hidden = cloudConfigured();
   if (!cloudConfigured()) { $('cloudState').textContent = 'The cloud database is not connected yet, so entries are kept on this device only. Add your Supabase details to config.js to turn on syncing.'; $('loginForm').hidden = true; $('signedInBar').hidden = true; renderQuotaForm(); renderTagForm(); return; }
   $('loginForm').hidden = !!user; $('signedInBar').hidden = !user;
@@ -1289,7 +1498,7 @@ function initCloud() {
   if (!cloudConfigured()) { renderCloud(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
   sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; if (!user && shed.device) setShed(true); renderCloud(); sync(); });
-  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user) clearShedLog(); if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user) { clearShedLog(); dropScan(); } if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
   addEventListener('online', sync);
   addEventListener('focus', sync);
   setInterval(sync, 60000);

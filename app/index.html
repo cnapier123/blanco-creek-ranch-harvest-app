@@ -44,6 +44,13 @@
       <button type="button" id="cancelEdit" class="ghost" hidden>Cancel edit</button>
     </div>
 
+    <div class="scan" id="scanBox" hidden>
+      <label class="btn camera" id="scanBtn"><span id="scanBtnText">Fill in from a paper form</span><input type="file" id="scanInput" accept="image/*"></label>
+      <p class="hint" id="scanHint">Take a photo of a filled-in score sheet or TPWD log page. Then check every box against the paper before you save.</p>
+      <div id="scanNote" role="status"></div>
+      <div id="scanList"></div>
+    </div>
+
     <fieldset class="row">
       <legend>Species</legend>
       <div class="seg" id="g-species">

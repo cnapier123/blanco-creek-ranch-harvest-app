@@ -98,3 +98,22 @@ Run `supabase/migrations/20261224200000_tag_sets.sql` once in the Supabase SQL E
 numbers from the first and last score sheet of each set into **Setup > Whitetail tags**. The app suggests the next tag
 for the pasture and sex, shows the ranch's Buck # or Doe #, and warns about a used tag or one from another set. A
 warning never blocks a save: tapping Save again keeps the tag as typed.
+
+## Read paper forms from a photo
+
+**Log animal > Fill in from a paper form** reads a photo of a score sheet or a TPWD log page and fills in the entry. A
+person checks it and saves it. It works for full accounts and the shed tablet, and needs a signal.
+
+The photo goes through a Supabase function to Claude, Anthropic's AI service, which bills per page read. The app and the
+function don't keep the photo, but Anthropic keeps what is sent for up to 30 days. The photo shows whatever is on the
+page, including hunters' names, licenses and addresses.
+
+1. At https://platform.claude.com, make an account, buy a small amount of credit, leave auto-reload off, and create an
+   API key. This is billed separately from a Claude subscription.
+2. In Supabase, open **Edge Functions > Secrets** and add `ANTHROPIC_API_KEY` with that key. Never put the key in this repo.
+3. **Edge Functions > Deploy a new function > Via Editor**: name it `read-form`, replace the sample code with all of
+   `supabase/functions/read-form/index.ts`, and deploy.
+4. In the function's settings, turn **off** the "Verify JWT" option. The function checks the account itself: only
+   signed-in people on the approved list can use it.
+
+If the credit runs out, the button says so and everything else keeps working. To turn it off, delete the function or the key.
