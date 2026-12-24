@@ -451,25 +451,72 @@ addEventListener('claude:export', e => e.detail?.setRows?.('#list', filtered().m
 // To split them differently (by age, or adding axis), change this list: the Setup boxes and the
 // Summary counts follow it, and the database needs no change. Keep existing keys as they are.
 const QUOTA_GROUPS = [
-  { key: 'whitetail-buck', label: 'Whitetail bucks', match: r => r.species === 'whitetail' && r.sex === 'buck' },
+  // One number for all bucks. Replaced by the three classes below, so it only shows where a number was already entered.
+  { key: 'whitetail-buck', label: 'Whitetail bucks, all', match: r => isWtBuck(r), old: true },
+  { key: 'whitetail-buck-management', label: 'Management bucks', match: r => buckClass(r).key === 'management' },
+  { key: 'whitetail-buck-trophy', label: 'Trophy bucks', match: r => buckClass(r).key === 'trophy' },
+  { key: 'whitetail-buck-super', label: 'Super trophy bucks', match: r => buckClass(r).key === 'super' },
   { key: 'whitetail-doe', label: 'Whitetail does', match: r => r.species === 'whitetail' && r.sex === 'doe' },
+  { key: 'axis-buck', label: 'Axis bucks', match: r => r.species === 'axis' && r.sex === 'buck', pastures: ['River'] },
+  { key: 'axis-doe', label: 'Axis does', match: r => r.species === 'axis' && r.sex === 'doe', pastures: ['River'] },
   { key: 'pig', label: 'Pigs', match: isPig, pastures: ['River'] } // pigs are only in the River pasture
 ];
 const PASTURES = ['River', 'Trophy'];
-const quotaGroups = p => QUOTA_GROUPS.filter(g => !g.pastures || g.pastures.includes(p));
+const quotaGroups = (p, se) => QUOTA_GROUPS.filter(g => (!g.pastures || g.pastures.includes(p)) && (!g.old || quotas[quotaKey(se, p, g.key)] != null));
+
+// The biologist's whitetail buck classes (2026 recommendations). Scores are the gross
+// B&C score. A buck that fits no class is shown in Summary as an other buck, and one missing something is listed with what it needs.
+const BUCK_CLASSES = { super: 'Super trophy', trophy: 'Trophy', management: 'Management' };
+const isWtBuck = r => r.species === 'whitetail' && r.sex === 'buck';
+// Main frame points: each beam tip plus its measured G points, when both sides have them. Otherwise the points entered on the form,
+// which can include extra points, so sheet says which it was.
+function framePoints(r) {
+  const side = s => { const n = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7'].filter(k => nz(r.bc?.[s + k]) > 0).length; return n ? n + 1 : 0; };
+  const R = side('R_'), L = side('L_');
+  if (R && L) return { pts: R + L, sheet: true };
+  return { pts: r.points_r != null && r.points_l != null ? r.points_r + r.points_l : null, sheet: false };
+}
+function buckClass(r) {
+  if (!isWtBuck(r)) return {};
+  const age = parseFloat(r.age), { pts, sheet } = framePoints(r), score = r.bc_gross ?? null;
+  const need = what => ({ why: `needs ${what}` });
+  if (!(age > 0)) return need('an age');
+  if (age < 3.5) return { why: 'younger than 3.5', other: true };
+  if (pts == null) return need('points');
+  if (age >= 6.5 && pts >= 10 && score >= 200) return { key: 'super' };
+  // Where a buck fits both management and trophy, it counts as management.
+  if (pts <= 8) return { key: 'management' };
+  const mgmt = (pts === 9 && age >= 4.5) || (pts === 10 && age >= 5.5);
+  if (score == null && (mgmt || age >= 6.5)) return need('a B&C score');
+  if (mgmt && score < 150) return { key: 'management' };
+  if (!sheet && pts > 10 && !(score >= 150)) return need(`the B&C tine lengths, to tell its main frame from ${pts} total points`);
+  if (age >= 6.5 && (r.pasture === 'River' ? pts >= 10 || score >= 150 : pts >= 10 && score >= 160)) return { key: 'trophy' };
+  return { why: `${pts} points${score == null ? '' : ` and ${eighths(score)}`} at ${r.age} fits no class`, other: true };
+}
 let quotas = LS.get(K.quota, {}); // 'season start year|pasture|group key' -> number
 let quotaDirty = false, quotaNoTable = false;
 const quotaKey = (season, pasture, grp) => `${parseInt(season, 10)}|${pasture}|${grp}`;
 const quotaMissing = e => e.code === 'PGRST205' || e.code === '42P01';
 
 function quotaCard(se, rs) {
-  const rows = PASTURES.map(p => [p, quotaGroups(p).map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
+  const rows = PASTURES.map(p => [p, quotaGroups(p, se).map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
   if (!rows.length) return `<p class="hint">No harvest quotas entered for ${esc(se)}. <a href="#setup">Add them in Setup</a></p>`;
   return `<div class="card"><h3>Harvest quotas</h3><div class="quotas">${rows.map(([p, l]) => `<div><h4>${esc(p)} pasture</h4>${l.map(({ g, q }) => {
     const n = rs.filter(r => r.pasture === p && g.match(r)).length, over = n > q;
-    return `<div class="quota${over ? ' over' : ''}"><span>${esc(g.label)}</span><b>${over ? `${n - q} over` : n === q ? 'Quota met' : `${q - n} left`}</b>
+    return `<div class="quota${over ? ' over' : ''}"><span>${esc(g.label)}</span><b>${over ? `${n - q} over` : !q ? 'None for now' : n === q ? 'Quota met' : `${q - n} left`}</b>
       <div class="t"><div class="f" style="width:${q ? Math.min(100, n / q * 100).toFixed(1) : n ? 100 : 0}%"></div></div><small>${n} taken of ${q}</small></div>`;
-  }).join('')}</div>`).join('')}</div></div>`;
+  }).join('')}</div>`).join('')}</div>${buckList(se, rs)}</div>`;
+}
+// Bucks that are in no class are always showing, so none go missing. The rest are listed under their class.
+function buckList(se, rs) {
+  if (!PASTURES.some(p => Object.keys(BUCK_CLASSES).some(k => quotas[quotaKey(se, p, 'whitetail-buck-' + k)] != null))) return '';
+  const all = rs.filter(isWtBuck).map(r => ({ r, c: buckClass(r) })).sort((a, b) => logOrder(a.r, b.r));
+  const need = all.filter(x => !x.c.key && !x.c.other), other = all.filter(x => x.c.other), counted = all.filter(x => x.c.key);
+  const row = ({ r, c }) => { const { pts, sheet } = framePoints(r); return `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(c.key ? BUCK_CLASSES[c.key] : c.why[0].toUpperCase() + c.why.slice(1))}</b><span>${esc([r.tag_no && 'Tag ' + r.tag_no, r.pasture, r.harvest_date, r.age && r.age + ' yrs', pts != null && pts + (sheet ? ' point main frame' : ' points'), r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.hunter].filter(Boolean).join(' · '))}</span></button></li>`; };
+  const list = (title, hint, l) => l.length ? `<h4 class="noclass">${title}: ${l.length}</h4><p class="hint">${hint}</p><ul class="taken">${l.map(row).join('')}</ul>` : '';
+  return list('Bucks that can\'t be sorted yet', 'They are not in the counts above. Tap one to add what is missing.', need) +
+    list('Other bucks', 'These fit none of the biologist\'s classes, so they don\'t count against a quota.', other) +
+    (counted.length ? `<details class="more"><summary>Which class each buck counted in</summary><ul class="taken">${counted.map(row).join('')}</ul></details>` : '');
 }
 function renderQuotaForm(force) {
   const canEdit = !sb || !!user;
@@ -479,7 +526,7 @@ function renderQuotaForm(force) {
   const sel = $('q_season'), cur = seasonOf(today()), y = parseInt(cur, 10), v = sel.value || cur;
   sel.innerHTML = [...new Set([seasonOf(`${y + 1}-07-01`), ...seasons()])].map(s => `<option>${s}</option>`).join('');
   sel.value = v;
-  $('quotaRows').innerHTML = PASTURES.map(p => `<fieldset class="row"><legend>${p} pasture</legend><div class="pair">${quotaGroups(p).map(g =>
+  $('quotaRows').innerHTML = PASTURES.map(p => `<fieldset class="row"><legend>${p} pasture</legend><div class="pair">${quotaGroups(p, v).map(g =>
     `<label class="fld">${esc(g.label)}<input inputmode="numeric" autocomplete="off" id="q_${p}_${g.key}" data-k="${quotaKey(v, p, g.key)}" value="${quotas[quotaKey(v, p, g.key)] ?? ''}" placeholder="Not set"></label>`).join('')}</div></fieldset>`).join('');
 }
 $('q_season').addEventListener('change', () => { quotaDirty = false; renderQuotaForm(true); });
@@ -560,6 +607,7 @@ function renderSummary() {
   </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
 }
 $('s_season').addEventListener('input', renderSummary);
+$('sumBody').addEventListener('click', e => { const b = e.target.closest('.taken button'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 
 /* ---------- shed mode ---------- */
 const shedTags = () => shed.on && shed.refs?.tags || [];
