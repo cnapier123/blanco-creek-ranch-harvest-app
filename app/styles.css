@@ -201,3 +201,14 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 .noclass{margin:16px 0 0;font:600 18px Barlow,sans-serif;color:var(--bad)}
 .est.bad{color:var(--bad);font-weight:600}
 .ranchno{display:block;color:var(--mute);font-weight:500;white-space:nowrap}
+.scan .found{background:var(--tan);border-radius:14px;padding:12px 16px;margin-bottom:18px}.scan .found p{margin:0;font-weight:600}.scan .found ul{margin:6px 0 0;padding-left:20px}
+.check input,.check textarea,.check .seg input:checked+span{box-shadow:0 0 0 3px var(--bad)}
+.fld.check::after,fieldset.check::after{content:"Check this against the paper";color:var(--bad);font-weight:600;font-size:15px}
+.paper{margin-bottom:24px}.paper .camera{max-width:none;min-height:96px;font-size:26px;text-align:center}#paperState{font-weight:600}
+#paperLast{display:flex;gap:14px;align-items:center;margin:12px 0}#paperLast img{width:120px;border-radius:10px;border:2px solid var(--line)}#paperLast p{margin:0}
+.formpics{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin:12px 0}
+.formpics figure{margin:0;border:2px solid var(--line);border-radius:12px;overflow:hidden}.formpics figure.on{border-color:var(--acc)}
+.formpics img,.formpics .blank{display:block;width:100%;height:160px;object-fit:cover;background:var(--tan);cursor:zoom-in}.formpics .blank{display:grid;place-items:center;cursor:default;color:var(--mute)}
+.formpics label,.imports label{display:flex;gap:10px;align-items:center;min-height:48px;padding:4px 10px;font-size:15px;font-weight:600}.formpics input,.imports input{width:24px;height:24px;min-height:0;flex:none;padding:0}
+.formsdone,.imports{list-style:none;margin:0;padding:0}.formsdone li{padding:8px 0;border-top:1px solid var(--line)}
+.imports>li{border-top:1px solid var(--line);padding:8px 0 14px}.imports label{padding:0;font-size:18px}.imports p{margin:0 0 6px}.imports ul{margin:0 0 8px;padding-left:20px;color:var(--bad)}.imports .done{opacity:.6}

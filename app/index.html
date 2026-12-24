@@ -27,6 +27,7 @@
 </header>
 <nav class="tabs" id="tabs">
   <a href="#log" data-v="log">Log animal</a>
+  <a class="fullonly" href="#forms" data-v="forms" id="formsTab">Paper forms</a>
   <a class="fullonly" href="#records" data-v="records">Records</a>
   <a class="fullonly" href="#map" data-v="map">Map</a>
   <a class="fullonly" href="#summary" data-v="summary">Summary</a>
@@ -38,11 +39,21 @@
 <main>
 <!-- LOG -->
 <section id="v-log" class="view">
+  <div class="paper shedonly">
+    <h2>Log an animal</h2>
+    <label class="btn camera need"><span>Take photo of the paper form</span><input type="file" id="paperInput" accept="image/*" capture="environment"></label>
+    <p class="hint">Fill in the paper form first. Lay it flat and get the whole page in the picture.</p>
+    <div id="paperLast" hidden><img id="paperLastImg" alt="The last form photo"><p>Can you read everything in the photo? If not, take another one.</p></div>
+    <p id="paperState" role="status"></p>
+    <button type="button" class="ghost" id="typeIt">Type it in instead</button>
+  </div>
   <form id="f" novalidate>
     <div class="formhead">
       <h2 id="formTitle">Log an animal</h2>
       <button type="button" id="cancelEdit" class="ghost" hidden>Cancel edit</button>
     </div>
+
+    <div class="scan" id="scanNote" role="status"></div>
 
     <fieldset class="row">
       <legend>Species</legend>
@@ -216,6 +227,30 @@
   </form>
   <div class="toast" id="toast" role="status"></div>
   <div class="viewer" id="viewer" hidden><img id="viewerImg" alt="Harvest photo"><button type="button" class="go" id="viewerClose">Close</button></div>
+</section>
+
+<!-- PAPER FORMS -->
+<section id="v-forms" class="view" hidden>
+  <h2>Paper forms</h2>
+  <div class="card">
+    <h3>1. Send the photos to Claude</h3>
+    <p id="formsNote" role="status"></p>
+    <div class="formpics" id="formsWait"></div>
+    <div class="bar" id="formsBar" hidden>
+      <button type="button" class="go" id="formsGet">Get photos</button>
+      <button type="button" class="ghost" id="formsMark">Mark as entered</button>
+    </div>
+    <label class="btn mapfile">Add form photos<input type="file" id="paperInput2" accept="image/*" multiple></label>
+    <details class="more" id="formsDoneBox" hidden><summary>Photos already entered</summary><ul class="formsdone" id="formsDone"></ul></details>
+  </div>
+  <div class="card">
+    <h3>2. Add what Claude read</h3>
+    <label class="fld">Paste the block from Claude<textarea id="importText" rows="4" autocomplete="off" spellcheck="false"></textarea></label>
+    <button type="button" class="ghost" id="importCheck">Show a preview</button>
+    <p class="err" id="importErr" role="alert"></p>
+    <div id="importList"></div>
+    <div class="actions" id="importBar" hidden><button type="button" class="go" id="importSave">Save</button></div>
+  </div>
 </section>
 
 <!-- RECORDS -->

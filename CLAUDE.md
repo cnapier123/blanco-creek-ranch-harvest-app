@@ -11,3 +11,5 @@
 - When changing app files, bump `CACHE` in `app/sw.js` so installed devices pick up the new version.
 - Database schema and security rules: `supabase/schema.sql` (Supabase project ref knsavnqrqiqzdvxuxdze). Database changes are
   applied by the owner in the Supabase SQL editor; never change the hosted database without asking.
+- When asked to read photos of the ranch's paper forms, follow `FORMS.md`. The readings hold hunters' details: give them in the
+  chat only, never in the repo.

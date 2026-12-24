@@ -8,7 +8,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1', quota: 'bcr.quotas.v1', tags: 'bcr.tagsets.v1' };
+const K = { rec: 'bcr.records.v1', out: 'bcr.outbox.v1', set: 'bcr.settings.v1', pull: 'bcr.lastpull.v1', photoQ: 'bcr.photoqueue.v1', map: 'bcr.map.v1', bcd: 'bcr.bcdiagram.v1', shed: 'bcr.shed.v1', quota: 'bcr.quotas.v1', tags: 'bcr.tagsets.v1', formQ: 'bcr.formqueue.v1', formSent: 'bcr.formsent.v1' };
 const BUCKET = 'harvest-photos';
 
 const SPECIES = { whitetail: 'Whitetail', axis: 'Axis', other: 'Other' };
@@ -120,7 +120,7 @@ const isSpecies = (r, sp) => !sp || (sp === 'pig' ? isPig(r) : r.species === sp 
 const animalLabel = r => isPig(r) ? `Pig ${r.sex === 'buck' ? 'boar' : r.sex === 'doe' ? 'sow' : ''}`.trim() : `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
 
 /* ---------- views ---------- */
-const FULL_VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'], SHED_VIEWS = ['log', 'today', 'setup', 'tpwd'], VIEWS = [...FULL_VIEWS, 'today'];
+const FULL_VIEWS = ['log', 'forms', 'records', 'map', 'summary', 'setup', 'tpwd'], SHED_VIEWS = ['log', 'today', 'setup', 'tpwd'], VIEWS = [...FULL_VIEWS, 'today'];
 function route() {
   const h = location.hash.slice(1), v = (shed.on ? SHED_VIEWS : FULL_VIEWS).includes(h) ? h : 'log';
   document.body.classList.toggle('shed', shed.on);
@@ -128,6 +128,8 @@ function route() {
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === (shed.on && v === 'tpwd' ? 'today' : v));
   if (v === 'records') renderList();
   if (v === 'today') renderToday();
+  if (v === 'forms') openForms();
+  if (v === 'log') renderPaper();
   if (v === 'map') { renderMap(); loadMap(); } else stopPlacing();
   if (v === 'summary') renderSummary();
   if (v === 'setup') renderSetup();
@@ -280,9 +282,11 @@ function resetForm() {
   $('saveBtn').textContent = 'Save animal';
   $('formErr').textContent = ''; $('hunterNote').textContent = '';
   autoFilled = { lic: null, addr: null };
+  clearScanMarks();
   fillHunterList();
   refreshForm();
   if (shed.on) applyHunter();
+  renderPaper();
 }
 function fillHunterList() {
   $('hunterList').innerHTML = [...new Set([...live().map(r => r.hunter), ...(shed.on && shed.refs?.hunters || []).map(h => h.name)].filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
@@ -317,14 +321,15 @@ function loadIntoForm(r) {
   $('saveBtn').textContent = 'Save changes';
   refreshForm();
   if (shed.on) applyHunter();
+  renderPaper();
   location.hash = '#log';
   scrollTo(0, 0);
 }
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
 
-$('f').addEventListener('submit', e => {
-  e.preventDefault();
+// What still has to be filled in before the form can be saved.
+function formMissing() {
   const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
   const miss = (pig ? [!date && 'date'] : [!sp && 'species', !sx && 'sex', !pa && 'pasture', !date && 'date', !$('hunter').value.trim() && 'the hunter', sp === 'whitetail' && !$('tag_no').value.trim() && 'the tag number']).filter(Boolean);
   if (!pig) for (const [id, l] of [['shot_yards', 'shot distance'], ['ran_yards', 'how far it ran']]) if ($(id).value.trim() && !/^\d{1,4}$/.test($(id).value.trim())) miss.push(l + ' as a whole number of yards');
@@ -338,13 +343,34 @@ $('f').addEventListener('submit', e => {
     const m = readBC(), need = [!(parseIn(m.D) > 0) && 'inside spread (D)', !(parseIn(m.R_F) > 0 && parseIn(m.L_F) > 0) && 'both main beams (F)'].filter(Boolean);
     if (need.length) { miss.push('the B&C score (at least ' + need.join(' and ') + ')'); $('bcBox').open = true; }
   }
+  return miss;
+}
+$('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex'), pa = radio('pasture'), miss = formMissing();
   if (miss.length) { $('formErr').textContent = 'Please add ' + miss.join(', ') + '.'; return; }
   // A tag that looks wrong stops the first tap only, so the deer can always be saved. A record whose tag was not touched is left alone.
   const was = records[editing], tagBad = !pig && !(was && was.tag_no === $('tag_no').value.trim() && was.species === sp && was.sex === sx && was.pasture === pa) && tagProblem();
   if (tagBad && tagWarned !== tagBad) { tagWarned = tagBad; $('formErr').textContent = `${tagBad} Fix it, or tap Save again to save it anyway.`; $('tag_no').scrollIntoView({ block: 'center' }); return; }
+  const unchecked = uncheckedLabels();
+  if (unchecked.length && !scanWarned) { scanWarned = true; $('formErr').textContent = `Hard to read on the paper: ${unchecked.join(', ')}. Check against the paper, then tap Save again.`; document.querySelector('#f .check').scrollIntoView({ block: 'center' }); return; }
   if (!pig && sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';
-
+  const rec = recordFromForm();
+  keepRecord(rec);
+  toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : rec.weight_live ? `, ${Math.round(rec.weight_live)} lb live` : ''}`);
+  resetForm();
+  settleForms();
+  sync();
+});
+function keepRecord(rec) {
+  records[rec.id] = rec;
+  if (!outbox.includes(rec.id)) outbox.push(rec.id);
+  persist();
+}
+function recordFromForm() {
+  const pig = radio('species') === 'pig', sp = pig ? 'other' : radio('species'), sx = radio('sex'), pa = radio('pasture'), date = $('harvest_date').value;
+  let wl = parseFloat($('w_live').value), wd = parseFloat($('w_dressed').value);
   const { r } = ratioFor(sp);
   let est = null;
   if (pig) {} // the deer ratio doesn't fit pigs, so only the weight that was entered is kept
@@ -379,13 +405,8 @@ $('f').addEventListener('submit', e => {
     rec.pasture = 'River'; // the only pasture with pigs
   }
   if (shed.on) shedStamp(rec, prev);
-  records[rec.id] = rec;
-  if (!outbox.includes(rec.id)) outbox.push(rec.id);
-  persist();
-  toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : rec.weight_live ? `, ${Math.round(rec.weight_live)} lb live` : ''}`);
-  resetForm();
-  sync();
-});
+  return rec;
+}
 function round3(x) { return Math.round(x * 1000) / 1000; }
 
 $('delBtn').addEventListener('click', () => {
@@ -748,7 +769,7 @@ function shedHunterHints() {
 // Switches this device in or out of shed mode. Entries still waiting to upload are always kept.
 function setShed(on) {
   if (shed.on === on) return;
-  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog();
+  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog(); typing = false; dropForms();
   for (const id of Object.keys(records)) if (!outbox.includes(id)) delete records[id];
   LS.set(K.pull, '1970-01-01T00:00:00Z');
   if (on) {
@@ -995,6 +1016,365 @@ async function uploadPhotos() {
   }
 }
 
+/* ---------- paper forms: filling in what was read ---------- */
+// Photos of paper forms are read outside the app, in a chat with Claude (see FORMS.md). The readings are pasted into the
+// Paper forms tab. This part puts one reading into the entry form, for checking by hand or for a batch.
+let scan = null;        // the reading being filled in: { form, pasture }
+let scanFilled = {};    // box or button group -> the value the reading put there
+let scanNotes = null;   // what to tell the person about it
+let scanWarned = false;
+const scanHolder = key => $(key) ? $(key).closest('td, .fld') : document.querySelector(`input[name=${key}]`).closest('fieldset');
+const uncheckedLabels = () => [...document.querySelectorAll('#f .check')].map(e => e.dataset.scan);
+function clearScanMarks() {
+  for (const e of document.querySelectorAll('#f .check')) e.classList.remove('check');
+  scanFilled = {}; scanNotes = null; scanWarned = false;
+  renderScan();
+}
+
+// "17 3/8", "17" or "17.25". Anything else is left for the person: "17-3" would otherwise be added up as 20.
+function scanInches(s) {
+  s = s.trim().replace(/["”]/g, '').replace(/^(\d+)-(\d+\/\d+)$/, '$1 $2');
+  return /^(\d{1,2}(\.\d+)?|(\d{1,2} )?\d{1,2}\/(2|4|8|16))$/.test(s) && parseIn(s) < 60 ? s : null;
+}
+// The form's ages are half years, so a plain 5 on the paper is 5.5.
+function scanAge(s) {
+  if (/fawn/i.test(s)) return { age: '0.5', guess: true };
+  const m = s.replace(/½|\s*1\/2/, '.5').match(/^\D*(\d{1,2})(\.5)?\s*(\+|y.*)?$/i);
+  return m ? { age: +m[1] >= 7 ? '7.5+' : m[1] + '.5', guess: !m[2] } : null;
+}
+function scanSpecies(s, sheet) {
+  if (sheet || /^\s*(wtd?|white.*)\s*$/i.test(s)) return 'whitetail';
+  return !s.trim() ? '' : /axis/i.test(s) ? 'axis' : isPig({ species: 'other', species_other: s }) ? 'pig' : 'other';
+}
+// Letters that differ between two names, to spot a misread one.
+function nameGap(a, b) {
+  let row = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length];
+}
+// The sheet's own totals catch a misread measurement. Sheets differ on whether abnormal points are added in, so either is fine.
+function scanTotals(a, m) {
+  const sc = bcScore(m), out = [], near = (t, ...xs) => xs.some(x => Math.abs(t - x) < 0.07);
+  if (!sc) return out;
+  const paper = s => { const v = scanInches(s); return v ? parseIn(v) : null; };
+  const er = nz(m.R_E), el = nz(m.L_E), r = paper(a.total_right), l = paper(a.total_left);
+  const g = /^\d{1,3}( \d\/8|\.\d+)?$/.test(a.grand_total.trim()) ? parseIn(a.grand_total) : null;
+  const say = (what, p, x) => out.push(`${what} on the paper is ${eighths(p)}, but the measurements read from it add up to ${eighths(x)}. Look for a wrong one.`);
+  if (r != null && !near(r, sc.c1, sc.c1 + er)) say('The right antler total', r, sc.c1);
+  if (l != null && !near(l, sc.c2, sc.c2 + el)) say('The left antler total', l, sc.c2);
+  if (g != null && !near(g, sc.gross, sc.gross + er + el, sc.gross - er - el, sc.net, sc.c1 + sc.c2, sc.c1 + sc.c2 + er + el)) say('The grand total', g, sc.gross);
+  return out;
+}
+
+function fillFromScan(reading, a) {
+  scan = reading;
+  const sheet = scan.form !== 'tpwd_log', unsure = new Set(a.unsure), notes = [], kept = [], lost = [];
+  // A second reading of the same deer adds to the first. A different deer replaces what the last one filled in.
+  const tag = a.tag.replace(/\D/g, '');
+  if (Object.keys(scanFilled).length && (tag || !sheet) && tag !== (scanFilled.tag_no || '')) {
+    for (const [k, v] of Object.entries(scanFilled)) {
+      if ($(k)) { if ($(k).value.trim() === v) $(k).value = k === 'harvest_date' ? today() : ''; }
+      else if (radio(k) === v) setRadio(k, '');
+    }
+    clearScanMarks();
+  }
+  scanWarned = false; fillHunterList();
+  const replaceable = { tag_no: autoTag, harvest_date: editing ? null : today(), hunter_license: autoFilled.lic, hunter_address: autoFilled.addr };
+  // Puts one value in the form, unless a person already entered something else there.
+  const put = (key, value, label, check) => {
+    if (!value) return;
+    const box = $(key), now = box ? box.value.trim() : radio(key);
+    if (now && now !== scanFilled[key] && now !== replaceable[key]) { if (now !== value) kept.push(`${label} (the paper says ${value})`); return; }
+    if (box) box.value = value; else setRadio(key, value);
+    scanFilled[key] = value;
+    const holder = scanHolder(key);
+    holder.classList.toggle('check', !!check); holder.dataset.scan = label;
+  };
+  const species = scanSpecies(a.species, sheet), sex = scan.form === 'buck_sheet' ? 'buck' : scan.form === 'doe_sheet' ? 'doe' : a.sex;
+  put('species', species, 'species', unsure.has('species'));
+  if (species === 'other') put('species_other', a.species.trim(), 'species name', unsure.has('species'));
+  put('sex', sex, 'sex', unsure.has('sex'));
+  put('pasture', scan.pasture, 'pasture');
+  put('tag_no', tag, 'tag number', unsure.has('tag'));
+  if (tag) autoTag = '';
+
+  if (a.date) {
+    const ok = /^\d{4}-\d\d-\d\d$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) && a.date <= today();
+    if (ok) put('harvest_date', a.date, 'date', unsure.has('date') || seasonOf(a.date) !== seasonOf(today())); else lost.push('date');
+  } else if (!editing) notes.push('No date of kill on the paper, so check the date below.');
+  if (a.age.trim()) {
+    const g = scanAge(a.age);
+    if (g) { put('age', g.age, 'age', g.guess || unsure.has('age')); if (g.guess) notes.push(`Age is "${a.age.trim()}" on the paper and was set to ${g.age}.`); } else lost.push('age');
+  }
+  if (a.weight.trim()) {
+    const w = a.weight.match(/\d{1,3}(\.\d)?/)?.[0];
+    if (!w || !(+w > 0)) lost.push('weight');
+    else {
+      put(a.weight_kind === 'live' ? 'w_live' : 'w_dressed', w, 'weight', unsure.has('weight'));
+      if (!a.weight_kind) notes.push(`${w} lb was entered as field dressed, the ranch's usual. If it was a live weight, move it to Live.`);
+    }
+  }
+
+  const name = a.hunter.trim().replace(/\s+/g, ' ');
+  if (name) {
+    const known = [...$('hunterList').options].map(o => o.value), same = known.find(k => sameName(k, name));
+    const close = !same && known.find(k => nameGap(k.toLowerCase(), name.toLowerCase()) <= 2);
+    put('hunter', same || name, 'hunter', close || unsure.has('hunter'));
+    if (close) notes.push(`The hunter reads as "${name}". The ranch has "${close}" on file.`);
+  }
+  put('hunter_license', a.license.trim(), 'license number', unsure.has('license'));
+  put('hunter_address', a.address.trim(), 'address', unsure.has('address'));
+  applyHunter();
+
+  if (sex === 'buck' && species !== 'pig') for (const [side, id, v] of [['right', 'points_r', a.points_right], ['left', 'points_l', a.points_left]]) {
+    if (!v.trim()) continue;
+    if (!/^\d{1,2}$/.test(v.trim())) { lost.push(`points, ${side}`); continue; }
+    put(id, v.trim(), `points, ${side}`, unsure.has('points_' + side));
+    if (sheet) put(side === 'right' ? 'bc_R_A' : 'bc_L_A', v.trim(), `A ${side}`);
+  }
+  if (scan.form === 'buck_sheet') {
+    const m = {};
+    const measure = (key, v, label, check) => {
+      if (!v.trim()) return;
+      const x = scanInches(v);
+      if (!x) { lost.push(label); return; }
+      m[key] = x; put('bc_' + key, x, label, check);
+    };
+    measure('D', a.inside_spread, 'D inside spread', unsure.has('inside_spread'));
+    for (const { line, right, left } of a.measurements) {
+      const code = BC_ROWS.find(([k]) => k === line)?.[1]; if (!code) continue;
+      measure('R_' + line, right, `${code} right`, unsure.has(line)); measure('L_' + line, left, `${code} left`, unsure.has(line));
+    }
+    for (const [key, l, side] of [['R_E', a.abnormal_right, 'right'], ['L_E', a.abnormal_left, 'left']]) {
+      const xs = l.filter(x => x.trim()).map(scanInches);
+      if (xs.includes(null)) lost.push(`E ${side}`);
+      else if (xs.length) measure(key, eighths(xs.reduce((t, x) => t + parseIn(x), 0)), `E ${side}`, unsure.has('abnormal'));
+    }
+    $('bcBox').open = true;
+    notes.push(...scanTotals(a, m));
+  }
+  if (lost.length) notes.push(`Could not be read, so type in: ${lost.join(', ')}.`);
+  if (kept.length) notes.push(`Kept what was already entered: ${kept.join('; ')}.`);
+  refreshForm();
+  const check = uncheckedLabels();
+  if (check.length) notes.unshift(`Marked in red to check: ${check.join(', ')}.`);
+  scanNotes = notes; $('formErr').textContent = '';
+  renderScan();
+}
+
+function renderScan() {
+  $('scanNote').innerHTML = scanNotes ? `<div class="found"><p>Filled in from the paper. Check every box before you save.</p>${scanNotes.length ? `<ul>${scanNotes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>` : '';
+}
+// Once a person changes a marked box, it counts as checked.
+$('f').addEventListener('input', e => e.target.closest('.check')?.classList.remove('check'));
+
+/* ---------- paper forms: photos ---------- */
+// The shed fills in the paper and takes a photo of it. Photos wait on the device until there is a signal, then go to the
+// private photo bucket under paper/, with a row in form_photos. The shed account can add them but never see them again.
+const paperPath = id => `paper/${id}.jpg`, formName = id => `form-${id.slice(0, 8)}`;
+let formQ = LS.get(K.formQ, []); // [{ id, at }] photos not uploaded yet
+let formUpErr = '', typing = false, sentToday = LS.get(K.formSent, { day: '', n: 0 }), lastForm = '';
+async function addFormPhotos(files) {
+  let n = 0;
+  for (const file of files) {
+    try {
+      const blob = await shrink(file, 2100), id = uuid();
+      await IDB.put(paperPath(id), blob);
+      formQ.push({ id, at: new Date().toISOString() }); LS.set(K.formQ, formQ); n++;
+      sentToday = { day: today(), n: (sentToday.day === today() ? sentToday.n : 0) + 1 }; LS.set(K.formSent, sentToday);
+      if (lastForm) URL.revokeObjectURL(lastForm);
+      lastForm = URL.createObjectURL(blob);
+    } catch {}
+  }
+  renderPaper(); pill();
+  toast(n < files.length ? 'A photo could not be saved. Take it again.' : n === 1 ? 'Form photo saved' : `${n} form photos saved`);
+  sync();
+}
+for (const id of ['paperInput', 'paperInput2']) $(id).addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addFormPhotos(files); });
+// Kept apart from the harvest sync, so a problem here never holds up typed entries.
+async function uploadForms() {
+  formUpErr = '';
+  try {
+    for (const q of [...formQ]) {
+      const blob = await IDB.get(paperPath(q.id));
+      if (blob) {
+        const up = await sb.storage.from(BUCKET).upload(paperPath(q.id), blob, { contentType: 'image/jpeg', upsert: !shed.on });
+        // The shed can add photos but not replace them, so a retry of one that did arrive is fine.
+        if (up.error && !(shed.on && (String(up.error.statusCode) === '409' || /already exists/i.test(up.error.message)))) throw up.error;
+        const { error } = await sb.from('form_photos').insert({ id: q.id, taken_at: q.at });
+        if (error && error.code !== '23505') throw error;
+        IDB.del(paperPath(q.id)).catch(() => {});
+      }
+      formQ = formQ.filter(x => x.id !== q.id); LS.set(K.formQ, formQ);
+    }
+  } catch (e) { formUpErr = e.message || String(e); }
+  renderPaper();
+}
+function renderPaper() {
+  const n = sentToday.day === today() ? sentToday.n : 0, w = formQ.length, one = w === 1;
+  $('paperState').textContent = [n && `${n} form photo${n === 1 ? '' : 's'} taken today.`,
+    w ? `${w} waiting to upload. ${one ? 'It is' : 'They are'} safe on this tablet and will go up ${formUpErr && navigator.onLine ? 'once the ranch office fixes the upload' : 'when there is a signal'}.` : n && 'All uploaded.'].filter(Boolean).join(' ');
+  $('paperLast').hidden = !lastForm; if (lastForm) $('paperLastImg').src = lastForm;
+  // The tablet opens on the photo button. Typing is one tap away, and fixing an entry always shows the form.
+  const show = !shed.on || typing || !!editing;
+  $('f').hidden = !show; $('typeIt').textContent = show ? 'Hide the typed form' : 'Type it in instead'; $('typeIt').hidden = !!editing;
+}
+$('typeIt').addEventListener('click', () => { typing = !typing; renderPaper(); });
+
+/* ---------- paper forms: the list to enter, and the import box ---------- */
+let forms = [], formsDone = [], formsErr = '', formBlobs = {}, formPicked = new Set(), readings = [], importRows = [];
+async function pullForms() {
+  try {
+    const q = () => sb.from('form_photos').select('id,taken_at,entered_at');
+    const [a, b] = await Promise.all([q().is('entered_at', null).order('taken_at').limit(200), q().not('entered_at', 'is', null).order('entered_at', { ascending: false }).limit(30)]);
+    if (a.error || b.error) throw a.error || b.error;
+    for (const f of a.data) if (!forms.some(x => x.id === f.id)) formPicked.add(f.id);
+    forms = a.data; formsDone = b.data; formsErr = '';
+  } catch (e) { formsErr = quotaMissing(e) ? 'Paper forms still have to be turned on in Supabase.' : 'The list could not be loaded. Check the signal.'; }
+  $('formsTab').textContent = forms.length ? `Paper forms (${forms.length})` : 'Paper forms';
+}
+// Whole photos are loaded, not links, so they can be handed to the share sheet right on the tap.
+async function loadFormBlobs() {
+  for (const { id } of forms) {
+    if (formBlobs[id] || !user || shed.on || location.hash !== '#forms') continue;
+    const { data } = await sb.storage.from(BUCKET).download(paperPath(id));
+    if (data && user && !shed.on) { formBlobs[id] = { blob: data, url: URL.createObjectURL(data) }; renderForms(); }
+  }
+}
+function dropForms() {
+  for (const b of Object.values(formBlobs)) URL.revokeObjectURL(b.url);
+  forms = []; formsDone = []; formBlobs = {}; formPicked.clear(); readings = []; importRows = [];
+  $('importText').value = ''; $('formsTab').textContent = 'Paper forms'; renderForms();
+}
+const when = iso => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const pickedForms = () => forms.filter(f => formPicked.has(f.id));
+function renderForms() {
+  const picked = pickedForms(), ready = picked.filter(f => formBlobs[f.id]).length, s = picked.length === 1 ? '' : 's';
+  $('formsNote').textContent = !user ? 'Sign in on the Setup tab to see form photos.' : formsErr || (forms.length ? `${forms.length} form photo${forms.length === 1 ? '' : 's'} not entered yet. Tap a photo to look closer.` : 'No form photos are waiting.');
+  $('formsWait').innerHTML = forms.map(f => `<figure class="${formPicked.has(f.id) ? 'on' : ''}">${formBlobs[f.id] ? `<img data-id="${f.id}" src="${formBlobs[f.id].url}" alt="Paper form from ${esc(when(f.taken_at))}">` : '<div class="blank">Loading…</div>'}<label><input type="checkbox" data-id="${f.id}"${formPicked.has(f.id) ? ' checked' : ''}> ${esc(when(f.taken_at))}</label></figure>`).join('');
+  $('formsBar').hidden = !forms.length;
+  $('formsGet').disabled = !picked.length || ready < picked.length;
+  $('formsGet').textContent = ready < picked.length ? 'Loading photos…' : `Get ${picked.length} photo${s}`;
+  $('formsMark').disabled = !picked.length;
+  $('formsDoneBox').hidden = !formsDone.length;
+  $('formsDone').innerHTML = formsDone.map(f => `<li><span>Taken ${esc(when(f.taken_at))}, marked entered ${esc(when(f.entered_at))}</span> <button type="button" class="ghost" data-see="${f.id}">See photo</button> <button type="button" class="ghost" data-back="${f.id}">Put back</button></li>`).join('');
+}
+async function openForms() { renderForms(); if (user) { await pullForms(); renderForms(); loadFormBlobs(); } }
+async function markForms(ids, entered) {
+  if (!ids.length) return;
+  const { error } = await sb.from('form_photos').update({ entered_at: entered ? new Date().toISOString() : null }).in('id', ids);
+  if (error) { toast('The photos could not be marked. Check the signal.'); return; }
+  await pullForms(); renderForms(); loadFormBlobs();
+}
+$('formsWait').addEventListener('change', e => { const id = e.target.dataset.id; if (e.target.checked) formPicked.add(id); else formPicked.delete(id); renderForms(); });
+$('formsWait').addEventListener('click', e => { if (e.target.tagName === 'IMG') { $('viewerImg').src = e.target.src; $('viewer').hidden = false; } });
+$('formsDone').addEventListener('click', async e => {
+  const { see, back } = e.target.dataset;
+  if (back) markForms([back], false);
+  if (see) { const { data } = await sb.storage.from(BUCKET).createSignedUrl(paperPath(see), 600); if (data?.signedUrl) { $('viewerImg').src = data.signedUrl; $('viewer').hidden = false; } else toast('That photo could not be opened'); }
+});
+$('formsMark').addEventListener('click', () => markForms(pickedForms().map(f => f.id), true));
+// Phones get the share sheet (save to Photos, or straight to the Claude app). Computers download the files.
+$('formsGet').addEventListener('click', async () => {
+  const files = pickedForms().map(f => new File([formBlobs[f.id].blob], `${formName(f.id)}.jpg`, { type: 'image/jpeg' }));
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  for (const file of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    await new Promise(r => setTimeout(r, 250)); // browsers drop downloads that start together
+  }
+});
+
+// The block Claude writes, in the format in FORMS.md. Anything missing counts as blank on the paper.
+const SCAN_FORMS = ['buck_sheet', 'doe_sheet', 'tpwd_log'];
+const SCAN_TEXT = ['tag', 'date', 'species', 'sex', 'age', 'weight', 'weight_kind', 'hunter', 'license', 'address', 'points_right', 'points_left', 'inside_spread', 'total_right', 'total_left', 'grand_total'];
+function parseReadings(text) {
+  const from = text.indexOf('{'), to = text.lastIndexOf('}');
+  let data; try { data = JSON.parse(text.slice(from, to + 1)); } catch { throw new Error('That does not look like the whole block. Copy all of it, from the first { to the last }.'); }
+  if (!Array.isArray(data.forms)) throw new Error('No forms were found in that block.');
+  const str = v => v == null ? '' : String(v).trim(), arr = v => Array.isArray(v) ? v : [];
+  return data.forms.map(f => {
+    if (!SCAN_FORMS.includes(f?.form)) throw new Error(`"${str(f?.form)}" is not a kind of form this app knows.`);
+    return { form: f.form, pasture: PASTURES.includes(f.pasture) ? f.pasture : '', photo: str(f.photo).replace(/\.jpe?g$/i, ''),
+      animals: arr(f.animals).map(a => Object.assign(Object.fromEntries(SCAN_TEXT.map(k => [k, str(a[k])])), {
+        measurements: arr(a.measurements).map(m => ({ line: str(m.line), right: str(m.right), left: str(m.left) })),
+        abnormal_right: arr(a.abnormal_right).map(str), abnormal_left: arr(a.abnormal_left).map(str), unsure: arr(a.unsure).map(str) })) };
+  });
+}
+const tagOf = a => a.tag.replace(/\D/g, '');
+const recordOfTag = tag => tag && live().find(r => r.tag_no === tag);
+// Runs every reading through the entry form, so a batch gets the same checks and estimates as one typed by hand.
+function checkReadings() {
+  const seen = new Set();
+  importRows = readings.flatMap(f => f.animals.map(a => ({ f, a }))).map(({ f, a }) => {
+    const tag = tagOf(a), dup = recordOfTag(tag);
+    if (dup) return { f, a, tag, state: 'done', notes: [] };
+    if (tag && seen.has(tag)) return { f, a, tag, state: 'open', notes: ['This tag is in the block twice.'] };
+    seen.add(tag);
+    resetForm(); fillFromScan(f, a);
+    // Nothing the paper leaves out may be guessed in a batch: the form's suggested tag and today's date come out again.
+    if (!tag) $('tag_no').value = ''; if (!scanFilled.harvest_date) $('harvest_date').value = '';
+    const miss = formMissing(), notes = scanNotes.filter(n => !/^No date of kill|ranch's usual/.test(n)).map(n => n.replace('Marked in red to check:', 'Hard to read on the paper:')), bad = tagProblem();
+    if (bad) notes.unshift(bad);
+    if (miss.length) notes.unshift(`Missing: ${miss.join(', ')}.`);
+    const rec = miss.length ? null : recordFromForm();
+    // With no tag to go by, the same hunter, day and animal may be one that was added before.
+    const twin = rec && !tag && live().some(r => ['harvest_date', 'species', 'sex'].every(k => r[k] === rec[k]) && sameName(r.hunter, rec.hunter));
+    if (twin) notes.unshift('The records already have one like this from the same hunter and day.');
+    return { f, a, tag, rec, notes, state: miss.length ? 'open' : 'ok', pick: !miss.length && !bad && !twin && !uncheckedLabels().length };
+  });
+  resetForm();
+}
+function renderImport() {
+  const n = importRows.filter(x => x.pick).length, open = importRows.filter(x => x.state !== 'done').length;
+  $('importList').innerHTML = !importRows.length ? '' : `<ul class="imports">${importRows.map((x, i) => {
+    const r = x.rec, say = r || { species: scanSpecies(x.a.species, x.f.form !== 'tpwd_log'), sex: x.a.sex }, lic = r && !x.a.license && r.hunter_license ? ' (from an earlier record)' : '';
+    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
+    return `<li class="${x.state}"><label><input type="checkbox" data-i="${i}"${x.pick ? ' checked' : ''}${x.state === 'ok' ? '' : ' disabled'}><b>${x.tag ? `Tag ${esc(x.tag)}` : 'No tag'} ${esc(r ? animalLabel(r) : [SPECIES[say.species] || say.species, say.sex].filter(Boolean).join(' '))}</b></label>${x.state === 'done' ? '<span class="tag">Already in the records</span>' : ''}
+      <p>${esc(facts.filter(Boolean).join(' · '))}</p>${x.notes.length ? `<ul>${x.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${x.state === 'done' ? '' : `<button type="button" class="ghost" data-open="${i}">Open in the form</button>`}</li>`; }).join('')}</ul>`;
+  $('importBar').hidden = !open; $('importSave').disabled = !n;
+  $('importSave').textContent = n ? `Save ${n} animal${n === 1 ? '' : 's'}` : 'Tick the animals to save';
+}
+// A half-typed entry would be wiped by the checks above, so it has to be finished first.
+const formBusy = () => !!editing || !!$('hunter').value.trim() || !!radio('species') || !!radio('sex') || !!formPhotos.length;
+$('importCheck').addEventListener('click', () => {
+  $('importErr').textContent = '';
+  if (formBusy()) { $('importErr').textContent = 'There is an unsaved entry on the Log animal tab. Save or clear it first.'; return; }
+  try { readings = parseReadings($('importText').value); checkReadings(); } catch (e) { readings = []; importRows = []; $('importErr').textContent = e.message; }
+  if (readings.length && !importRows.length) $('importErr').textContent = 'There are no animals in that block.';
+  renderImport();
+});
+$('importList').addEventListener('change', e => { importRows[+e.target.dataset.i].pick = e.target.checked; renderImport(); });
+$('importList').addEventListener('click', e => {
+  const x = importRows[e.target.dataset.open]; if (!x) return;
+  if (formBusy()) { $('importErr').textContent = 'There is an unsaved entry on the Log animal tab. Save or clear it first.'; return; }
+  resetForm(); fillFromScan(x.f, x.a);
+  location.hash = '#log'; scrollTo(0, 0);
+});
+$('importSave').addEventListener('click', () => {
+  const now = new Date().toISOString(), rows = importRows.filter(x => x.pick && x.rec && !recordOfTag(x.tag));
+  for (const { rec } of rows) keepRecord({ ...rec, created_at: now, updated_at: now });
+  for (const x of rows) { x.state = 'done'; x.pick = false; x.notes = []; }
+  toast(`${rows.length} animal${rows.length === 1 ? '' : 's'} saved`);
+  settleForms(); sync();
+});
+// After a save: an animal counts as in once its tag is in the records, and a photo is done when all its animals are.
+function settleForms() {
+  if (!readings.length) return;
+  for (const x of importRows) if (x.state !== 'done' && recordOfTag(x.tag)) Object.assign(x, { state: 'done', pick: false, notes: [] });
+  renderImport();
+  const left = new Set(importRows.filter(x => x.state !== 'done').map(x => x.f.photo));
+  const done = new Set(readings.map(f => f.photo).filter(p => p && !left.has(p)));
+  markForms(forms.filter(f => done.has(formName(f.id))).map(f => f.id), true);
+}
+
 /* ---------- B&C diagram ---------- */
 // The scoring diagram is Boone and Crockett's artwork, so like the ranch map it is never part of the
 // public site: it lives in the private photo bucket and is cached on the device for offline use.
@@ -1235,7 +1615,8 @@ function pill() {
   if (!cloudConfigured()) { p.textContent = 'Demo: this device only'; return; }
   if (!user) { p.textContent = 'Sign in to sync'; p.classList.add('warn'); return; }
   if (syncErr) { p.textContent = 'Sync problem'; p.classList.add('bad'); return; }
-  if (photoQ.length && !outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Uploading photos…' : `${photoQ.length} photo${photoQ.length > 1 ? 's' : ''} waiting`) : `Offline: ${photoQ.length} photo${photoQ.length > 1 ? 's' : ''} waiting`; p.classList.add('warn'); return; }
+  const ph = photoQ.length + formQ.length;
+  if (ph && !outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Uploading photos…' : `${ph} photo${ph > 1 ? 's' : ''} waiting`) : `Offline: ${ph} photo${ph > 1 ? 's' : ''} waiting`; p.classList.add('warn'); return; }
   if (outbox.length) { p.textContent = navigator.onLine ? (syncing ? 'Syncing…' : `${outbox.length} waiting to sync`) : `Offline: ${outbox.length} waiting`; p.classList.add('warn'); return; }
   p.textContent = 'All synced'; p.classList.add('ok');
 }
@@ -1260,7 +1641,7 @@ async function sync() {
   try {
     await checkRole();
     await uploadPhotos();
-    if (shed.on) { await pushShed([...new Set(outbox)]); await pullShed(); syncErr = ''; return; }
+    if (shed.on) { await pushShed([...new Set(outbox)]); await pullShed(); await uploadForms(); syncErr = ''; return; }
     await pushShed(outbox.filter(id => records[id]?._shed));
     const ids = [...new Set(outbox)];
     if (ids.length) {
@@ -1279,17 +1660,17 @@ async function sync() {
       if (data.length < 500) break;
     }
     persist();
-    await pullQuotas(); await pullTagSets();
+    await pullQuotas(); await pullTagSets(); await uploadForms(); await pullForms();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) { renderPhotos(); refreshTag(); } loadBCD(); if (v === 'tpwd' && shed.on && user) loadShedLog(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'forms' && !shed.on) { renderForms(); loadFormBlobs(); } if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) { renderPhotos(); refreshTag(); } loadBCD(); if (v === 'tpwd' && shed.on && user) loadShedLog(); }
 }
 
 function initCloud() {
   if (!cloudConfigured()) { renderCloud(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
   sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; if (!user && shed.device) setShed(true); renderCloud(); sync(); });
-  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user) clearShedLog(); if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user) { clearShedLog(); dropForms(); } if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
   addEventListener('online', sync);
   addEventListener('focus', sync);
   setInterval(sync, 60000);
