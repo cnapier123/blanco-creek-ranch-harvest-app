@@ -23,6 +23,8 @@ and address come along. Put the log's other animals in a `tpwd_log` form.
 - `sex`: `buck` or `doe`. `species`: `whitetail` for WT, `axis`, or as written.
 - `age`: as written. `weight`: the number. `weight_kind`: `live` or `dressed`, only if the paper says. The app takes an
   unlabeled weight as field dressed, which is the ranch's usual.
+- `blind`: the blind number, when someone wrote one on the sheet. The forms have no box for it.
+- `lactating`: `yes` or `no`, for a doe, only if the paper says. A blank is not a `no`.
 - `hunter`, `license`, `address`: as written. The landowner's or agent's signature is not the hunter.
 - Measurements are inches and eighths: `17 3/8`, `17` or `3/8`. A scorer's `17-3` means `17 3/8`: write it that way.
 - `measurements`: lines `F`, `G1` to `G7`, `H1` to `H4`. The Right Antler column is the one on the left. Follow each printed row
@@ -38,7 +40,7 @@ and address come along. Put the log's other animals in a `tpwd_log` form.
 ```json
 {"forms": [
   {"photo": "form-1a2b3c4d", "form": "buck_sheet", "pasture": "Trophy", "animals": [
-    {"tag": "1234567", "date": "2026-12-24", "species": "whitetail", "sex": "buck", "age": "5.5", "weight": "158",
+    {"tag": "1234567", "date": "2026-12-24", "species": "whitetail", "sex": "buck", "age": "5.5", "weight": "158", "blind": "12",
      "hunter": "Sam Example", "license": "", "address": "", "points_right": "5", "points_left": "5", "inside_spread": "18 2/8",
      "measurements": [{"line": "F", "right": "24 3/8", "left": "23 7/8"}, {"line": "G1", "right": "4 1/8", "left": "4"}],
      "abnormal_right": ["1 2/8"], "abnormal_left": [], "total_right": "", "total_left": "", "grand_total": "", "unsure": []}
