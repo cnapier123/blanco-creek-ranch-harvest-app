@@ -47,16 +47,18 @@ Use **Place** or **Move on map** to set a blind's spot. To swap the map later, u
 
 ## 5. Shed mode for the tablet
 
-The shed account can log animals and fix the ones it logged that day, and nothing else.
+The shed account can log animals, fix the ones it logged that day, and print this season's TPWD log. Nothing else.
 
 1. In **SQL Editor > New query**, paste all of `supabase/migrations/20261223170000_shed_mode.sql` and click **Run**.
 2. **Authentication > Users > Add user > Create new user**: create the shed account with its own email and password, and tick "Auto confirm user".
 3. **Table Editor > allowed_users > Insert row**: add that email and set `role` to `shed`.
-4. On the tablet, sign in with the shed account. The tabs should read Log animal, Today's entries and Setup.
+4. In the **SQL Editor**, run `supabase/migrations/20261224180000_shed_tpwd_log.sql` the same way, so the tablet can open the TPWD log.
+5. On the tablet, sign in with the shed account. The tabs should read Log animal, Today's entries and Setup.
 
 How it behaves:
-- Returning hunters' names are suggested, and their license and address show as "On file". The database fills them in, and the tablet never shows them. A license number carries over within a license year (September 1 to August 31), so each hunter's number is entered once a season.
+- Returning hunters' names are suggested, and their license and address show as "On file". The database fills them in, and the form never shows them. They do appear on the TPWD log. A license number carries over within a license year (September 1 to August 31), so each hunter's number is entered once a season.
 - At midnight the day's entries leave the tablet. A fix made with no signal still goes through if it uploads by the end of the next day.
+- **Today's entries > Print TPWD log** opens this season's log for each pasture, with hunters' licenses and addresses. It needs a signal, and is not saved on the tablet.
 - If you sign in on the tablet with a full account, it goes back to shed mode when you sign out.
 - If the tablet is lost, delete the shed row in `allowed_users` and it loses access immediately.
 

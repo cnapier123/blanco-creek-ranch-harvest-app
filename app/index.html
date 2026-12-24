@@ -242,7 +242,7 @@
 
 <!-- TODAY (shed mode) -->
 <section id="v-today" class="view" hidden>
-  <div class="formhead"><h2>Today's entries</h2></div>
+  <div class="formhead"><h2>Today's entries</h2><a class="btn" href="#tpwd">Print TPWD log</a></div>
   <p class="hint"><span id="d_count"></span>. You can fix these until midnight. After that, changes are made by the ranch.</p>
   <div class="demo late" id="d_late" hidden><span id="d_lateText"></span> <button type="button" class="ghost" id="d_lateOk">OK</button></div>
   <table class="stack list" id="today">
@@ -255,17 +255,19 @@
 <!-- TPWD FIELD LOG (printable) -->
 <section id="v-tpwd" class="view" hidden>
   <div class="filters noprint">
-    <label class="fld">Season<select id="t_season"></select></label>
+    <label class="fld fullonly">Season<select id="t_season"></select></label>
     <label class="fld">Pasture<select id="t_pasture"><option>River</option><option>Trophy</option></select></label>
   </div>
   <div class="bar noprint">
-    <a class="btn ghost" href="#records">Back to records</a>
+    <a class="btn ghost fullonly" href="#records">Back to records</a>
+    <a class="btn ghost shedonly" href="#today">Back to today's entries</a>
     <span class="grow"></span>
     <button type="button" class="go" id="printLog">Print</button>
   </div>
-  <div class="tpwd">
+  <p class="demo late" id="t_note" role="status" hidden></p>
+  <div class="tpwd" id="t_sheet">
     <h2>TPWD Field Log and Cold Storage Record Book</h2>
-    <p class="tmeta"><span>Ranch: <b>Blanco Creek Ranch</b></span><span>County: <b>Uvalde</b></span><span id="t_label"></span></p>
+    <p class="tmeta"><span>Ranch: <b>Blanco Creek Ranch</b></span><span>County: <b>Uvalde</b></span><span id="t_label"></span><span id="t_printed"></span></p>
     <div class="scroll">
       <table class="tlog" id="tlog">
         <thead><tr><th>No.</th><th>Tag or permit no.</th><th>Date of kill</th><th>Species</th><th>Sex</th><th>Age</th><th>Points R</th><th>Points L</th><th>Hunter name</th><th>Hunting license no.</th><th>Hunter's address</th></tr></thead>

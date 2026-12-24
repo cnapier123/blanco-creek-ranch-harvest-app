@@ -120,18 +120,18 @@ const isSpecies = (r, sp) => !sp || (sp === 'pig' ? isPig(r) : r.species === sp 
 const animalLabel = r => isPig(r) ? `Pig ${r.sex === 'buck' ? 'boar' : r.sex === 'doe' ? 'sow' : ''}`.trim() : `${r.species === 'other' ? (r.species_other || 'Other') : SPECIES[r.species] || r.species} ${r.sex || ''}`.trim();
 
 /* ---------- views ---------- */
-const FULL_VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'], SHED_VIEWS = ['log', 'today', 'setup'], VIEWS = [...FULL_VIEWS, 'today'];
+const FULL_VIEWS = ['log', 'records', 'map', 'summary', 'setup', 'tpwd'], SHED_VIEWS = ['log', 'today', 'setup', 'tpwd'], VIEWS = [...FULL_VIEWS, 'today'];
 function route() {
   const h = location.hash.slice(1), v = (shed.on ? SHED_VIEWS : FULL_VIEWS).includes(h) ? h : 'log';
   document.body.classList.toggle('shed', shed.on);
   for (const x of VIEWS) $('v-' + x).hidden = x !== v;
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === v);
+  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.v === (shed.on && v === 'tpwd' ? 'today' : v));
   if (v === 'records') renderList();
   if (v === 'today') renderToday();
   if (v === 'map') { renderMap(); loadMap(); } else stopPlacing();
   if (v === 'summary') renderSummary();
   if (v === 'setup') renderSetup();
-  if (v === 'tpwd') renderTpwd();
+  if (v === 'tpwd') openTpwd();
 }
 addEventListener('hashchange', route);
 
@@ -531,7 +531,7 @@ function shedHunterHints() {
 // Switches this device in or out of shed mode. Entries still waiting to upload are always kept.
 function setShed(on) {
   if (shed.on === on) return;
-  shed.on = on; shed.device ||= on; shed.refs = null; saveShed();
+  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog();
   for (const id of Object.keys(records)) if (!outbox.includes(id)) delete records[id];
   LS.set(K.pull, '1970-01-01T00:00:00Z');
   if (on) {
@@ -667,11 +667,44 @@ $('blindChips').addEventListener('click', e => {
   if (radio('species') !== 'pig' && !radio('pasture') && pastureOfBlind(b.dataset.b) && $('blind').value) setRadio('pasture', pastureOfBlind(b.dataset.b));
   refreshForm();
 });
+// On the shed tablet the log comes from the database each time it is opened. It holds licenses and addresses,
+// so it is kept in memory only and never saved on the tablet.
+let shedLog = null, shedLogErr = '', shedLogRun = 0;
+function clearShedLog() { shedLog = null; shedLogErr = ''; shedLogRun++; $('tlog').querySelector('tbody').innerHTML = ''; if (shed.on && location.hash === '#tpwd') renderTpwd(); }
+function openTpwd() {
+  if (shed.on) {
+    const last = live().filter(r => !isPig(r)).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))[0];
+    if (last) $('t_pasture').value = last.pasture;
+    // Uploads anything waiting first, then loads the log (see the end of sync).
+    shedLog = null; shedLogErr = ''; sync();
+  }
+  renderTpwd();
+}
+async function loadShedLog() {
+  const run = ++shedLogRun;
+  const { data, error } = await sb.rpc('shed_tpwd_log');
+  if (run !== shedLogRun || !shed.on || !user) return;
+  if (!error) { shedLog = data.map(fromRow); shedLogErr = ''; }
+  else {
+    if (error.code) shedLog = null; // refused by the database, not a dropped signal
+    shedLogErr = error.code === 'PGRST202' ? 'The log is not turned on for this tablet yet. Tell the ranch office.' : 'The log could not be loaded. Check the signal and try again.';
+  }
+  if (location.hash === '#tpwd') renderTpwd();
+}
+function shedLogNote() {
+  if (!shedLog) return !user ? 'Sign in under Setup to see the log.' : !navigator.onLine ? 'The log needs a signal. Your entries are safe on this tablet.' : shedLogErr || 'Loading the log…';
+  const n = outbox.length;
+  return n ? `${n} change${n === 1 ? '' : 's'} on this tablet ${n === 1 ? 'has' : 'have'} not uploaded yet, so this log is not up to date.` : shedLogErr && 'This log may be out of date. Check the signal.';
+}
 function renderTpwd() {
-  fillSeason($('t_season'), false);
-  const se = $('t_season').value, pa = $('t_pasture').value;
+  if (!shed.on) fillSeason($('t_season'), false);
+  const se = shed.on ? seasonOf(today()) : $('t_season').value, pa = $('t_pasture').value;
+  const note = shed.on ? shedLogNote() : '';
+  $('t_note').hidden = !note; $('t_note').textContent = note;
+  $('t_sheet').hidden = $('printLog').disabled = shed.on && !shedLog;
+  $('t_printed').textContent = `Printed ${new Date().toLocaleDateString('en-US')}`;
   $('t_label').innerHTML = `<b>${esc(pa)} Pasture</b> ${esc(se)}`;
-  const rows = live().filter(r => !isPig(r) && r.pasture === pa && seasonOf(r.harvest_date) === se).sort(logOrder);
+  const rows = (shed.on ? shedLog || [] : live()).filter(r => !isPig(r) && r.pasture === pa && seasonOf(r.harvest_date) === se).sort(logOrder);
   const md = d => { const [y, m, dd] = d.split('-'); return `${m}/${dd}/${y}`; };
   $('tlog').querySelector('tbody').innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.tag_no || '')}</td><td>${esc(md(r.harvest_date))}</td><td>${esc(SP_CODE[r.species] || r.species_other || r.species)}</td><td>${r.sex === 'buck' ? 'M' : 'F'}</td><td>${esc(r.age || '')}</td><td>${esc(r.points_r ?? '')}</td><td>${esc(r.points_l ?? '')}</td><td>${esc(r.hunter || '')}</td><td>${esc(r.hunter_license || '')}</td><td>${esc(r.hunter_address || '')}</td></tr>`).join('') || '<tr><td colspan="11">No animals logged for this pasture and season.</td></tr>';
 }
@@ -1036,14 +1069,14 @@ async function sync() {
     await pullQuotas();
     syncErr = '';
   } catch (e) { syncErr = e.message || String(e); }
-  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); }
+  finally { syncing = false; renderCloud(); const v = location.hash.slice(1); if (v === 'records') renderList(); if (v === 'today' && shed.on) renderToday(); if (v === 'summary') renderSummary(); if (v === 'map' && !shed.on) { renderMap(); loadMap(); } if (v === 'log' || !v) renderPhotos(); loadBCD(); if (v === 'tpwd' && shed.on && user) loadShedLog(); }
 }
 
 function initCloud() {
   if (!cloudConfigured()) { renderCloud(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
   sb.auth.getSession().then(({ data }) => { user = data.session?.user || null; if (!user && shed.device) setShed(true); renderCloud(); sync(); });
-  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
+  sb.auth.onAuthStateChange((_e, s) => { const was = user?.id; user = s?.user || null; if (!user) clearShedLog(); if (!user && shed.device) setShed(true); renderCloud(); if (user && user.id !== was) sync(); });
   addEventListener('online', sync);
   addEventListener('focus', sync);
   setInterval(sync, 60000);
@@ -1063,7 +1096,7 @@ $('signOut').addEventListener('click', async () => {
   await sb?.auth.signOut();
 });
 $('syncNow').addEventListener('click', sync);
-addEventListener('offline', pill);
+addEventListener('offline', () => { pill(); if (shed.on && location.hash === '#tpwd') renderTpwd(); });
 
 // Remember whether the B&C measuring guide is open or closed on this device.
 $('bcHelp').open = localStorage.getItem('bcr.bcHelp') !== 'closed';
