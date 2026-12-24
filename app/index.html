@@ -111,7 +111,7 @@
     </fieldset>
 
     <div class="pair">
-      <label class="fld nopig">Tag or permit no.
+      <label class="fld nopig"><span>Tag or permit no. <small id="tagOpt" hidden>(optional)</small></span>
         <input id="tag_no" inputmode="numeric" autocomplete="off">
         <span class="est" id="tagNote"></span>
       </label>
@@ -338,6 +338,17 @@
       <div id="quotaRows"></div>
       <p class="hint" id="quotaNote" role="status"></p>
       <button type="submit" class="go" id="quotaSave">Save quotas</button>
+    </form>
+  </div>
+
+  <div class="card fullonly">
+    <h2>Whitetail tags</h2>
+    <p>Enter the tag number on the first and last score sheet of each set. The app then suggests the right next tag, shows the ranch's Buck # or Doe #, and warns when a tag is from the wrong set. Saved for everyone who signs in.</p>
+    <form id="tagForm" novalidate>
+      <label class="fld">Season<select id="g_season"></select></label>
+      <div id="tagRows"></div>
+      <p class="hint" id="tagFormNote" role="status"></p>
+      <button type="submit" class="go" id="tagSave">Save tag numbers</button>
     </form>
   </div>
 

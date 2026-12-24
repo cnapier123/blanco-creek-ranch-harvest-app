@@ -91,3 +91,10 @@ once first, so a pig can be saved without picking boar or sow.
 - **Free plan pause:** Supabase pauses a free project after about a week with no activity. In the off-season, open the dashboard and click **Restore**; no data is lost. Upgrade to Pro if you want it always on.
 - **Weights:** enter live or dressed weight. The other is estimated using the ratio in Setup (default 0.78). Once 5 or more animals of a species have both weights entered, the ranch's own average is used instead.
 - **Scores:** B&C is the typical whitetail method from the official form: spread credit plus both antlers, minus side-to-side differences and abnormal points. It's a green score, not an official entry. SCI needs only main beam length; tines and circumferences are optional extras, all added with no deductions.
+
+## Enter the whitetail tag numbers
+
+Run `supabase/migrations/20261224200000_tag_sets.sql` once in the Supabase SQL Editor. Then, once a season, type the tag
+numbers from the first and last score sheet of each set into **Setup > Whitetail tags**. The app suggests the next tag
+for the pasture and sex, shows the ranch's Buck # or Doe #, and warns about a used tag or one from another set. A
+warning never blocks a save: tapping Save again keeps the tag as typed.
