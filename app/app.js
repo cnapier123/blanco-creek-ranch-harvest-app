@@ -1099,8 +1099,8 @@ function fillFromScan(a) {
     const w = a.weight.match(/\d{1,3}(\.\d)?/)?.[0];
     if (!w || !(+w > 0)) lost.push('weight');
     else {
-      put(a.weight_kind === 'live' ? 'w_live' : 'w_dressed', w, 'weight', !a.weight_kind || unsure.has('weight'));
-      if (!a.weight_kind) notes.push(`The paper doesn't say if ${w} lb is live or field dressed. It was entered as field dressed.`);
+      put(a.weight_kind === 'live' ? 'w_live' : 'w_dressed', w, 'weight', unsure.has('weight'));
+      if (!a.weight_kind) notes.push(`${w} lb was entered as field dressed, the ranch's usual. If it was a live weight, move it to Live.`);
     }
   }
 
