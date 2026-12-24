@@ -145,3 +145,4 @@ alter table public.harvests
   add column if not exists ran_yards smallint;
 -- Shed tablet account (role 'shed'): after this file and the photo migration, run
 -- supabase/migrations/20261223170000_shed_mode.sql
+-- and then supabase/migrations/20261224180000_shed_tpwd_log.sql
