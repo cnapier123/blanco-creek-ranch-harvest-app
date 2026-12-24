@@ -146,6 +146,57 @@ $('bcTable').innerHTML = measTable(BC_ROWS, 'bc', true);
 $('sciTable').innerHTML = measTable(SCI_ROWS.slice(0, 1), 'sci', false);
 $('sciTable2').innerHTML = measTable(SCI_ROWS.slice(1), 'sci', false);
 
+/* ---------- number pad for the score boxes ---------- */
+// Phone number pads often have no slash or space, so on touch screens the B&C and SCI boxes open this pad,
+// which has the eighths on it, in place of the device keyboard. With a mouse they are ordinary text boxes.
+const padBoxes = [...document.querySelectorAll('#bcBox input[inputmode], #sciBox input[inputmode]')];
+let padFor = null;
+$('pad').innerHTML = `<div class="padfr">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button type="button" data-k="${n}/8">${n}/8</button>`).join('')}</div><div class="padkeys">` +
+  [['1'], ['2'], ['3'], ['back', '⌫', 'Delete'], ['4'], ['5'], ['6'], ['done', 'Done'], ['7'], ['8'], ['9'], ['next', 'Next'], ['.', '.', 'Decimal point'], ['0']]
+    .map(([k, text = k, label]) => `<button type="button" data-k="${k}"${label ? ` aria-label="${label}"` : ''}>${text}</button>`).join('') + '</div>';
+
+// What a box holds after a key: a whole number or decimal, then at most one fraction ("17 3/8").
+function padType(value, k) {
+  const m = value.trim().match(/^(.*?)[\s-]*(\d+\/\d+)?$/), num = m[1], frac = m[2] || '';
+  const join = (n, f) => [n, f].filter(Boolean).join(' ');
+  if (k === 'back') return frac ? num : num.slice(0, -1);
+  if (k.includes('/')) return join(num.replace(/\..*$/, ''), k === frac ? '' : k); // same fraction again removes it
+  if (k === '.') return num.includes('.') ? num : (num || '0') + '.';
+  return join(num + k, frac);
+}
+const padNext = () => padBoxes.slice(padBoxes.indexOf(padFor) + 1).find(e => e.offsetParent);
+function openPad(box) {
+  padFor = box;
+  $('pad').hidden = false;
+  document.body.style.paddingBottom = $('pad').offsetHeight + 'px';
+  $('pad').querySelector('[data-k=next]').disabled = !padNext();
+  markPad();
+  const r = box.getBoundingClientRect(), top = $('tabs').getBoundingClientRect().bottom + 40, bottom = $('pad').getBoundingClientRect().top - 12;
+  if (r.bottom > bottom) scrollBy(0, r.bottom - bottom); else if (r.top < top) scrollBy(0, r.top - top);
+}
+function closePad() { padFor = null; $('pad').hidden = true; document.body.style.paddingBottom = ''; }
+function markPad() {
+  const frac = padFor.value.match(/\d+\/\d+$/)?.[0];
+  for (const b of $('pad').querySelectorAll('.padfr button')) b.classList.toggle('on', b.dataset.k === frac);
+}
+if (matchMedia('(pointer: coarse)').matches) {
+  for (const box of padBoxes) {
+    box.inputMode = 'none'; box.autocomplete = 'off';
+    box.addEventListener('focus', () => openPad(box));
+    box.addEventListener('blur', closePad);
+    box.addEventListener('input', () => { if (padFor === box) markPad(); });
+  }
+  $('pad').addEventListener('mousedown', e => e.preventDefault()); // keep the cursor in the box
+  $('pad').addEventListener('click', e => {
+    const k = e.target.closest('button')?.dataset.k;
+    if (!k || !padFor) return;
+    if (k === 'done') return padFor.blur();
+    if (k === 'next') return padNext()?.focus({ preventScroll: true });
+    padFor.value = padType(padFor.value, k);
+    padFor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 const radio = name => document.querySelector(`input[name=${name}]:checked`)?.value || '';
 const setRadio = (name, val) => { for (const e of document.querySelectorAll(`input[name=${name}]`)) e.checked = e.value === val; };
 
