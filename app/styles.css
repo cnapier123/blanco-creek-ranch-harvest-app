@@ -193,3 +193,8 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 [hidden]{display:none!important}
 @media(max-width:600px){#g-species{flex-wrap:wrap}#g-species label{flex:1 0 40%}}
 #f.pig .nopig,#f:not(.pig) .pigopt{display:none}
+.pad{position:fixed;inset:auto 0 0;z-index:10;background:var(--tan);border-top:2px solid var(--line);padding:8px max(8px,calc((100% - 620px)/2)) calc(8px + env(safe-area-inset-bottom));user-select:none}.pad[hidden]{display:none}
+.padfr,.padkeys{display:grid;gap:6px}.padfr{grid-template-columns:repeat(7,1fr);margin-bottom:6px}.padkeys{grid-template-columns:repeat(4,1fr)}
+.pad button{min-height:50px;padding:0;background:var(--bg);color:var(--ink);border-color:var(--line);font-size:22px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}.pad .padfr button{font-size:19px}
+.pad button:active,.pad .padfr button.on{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
+.pad [data-k=next]{grid-row:span 2}.pad [data-k="0"]{grid-column:span 2}.pad [data-k=done],.pad [data-k=next],.pad [data-k=back]{background:var(--band);color:#fff;font-size:18px}.pad button:disabled{opacity:.45}
