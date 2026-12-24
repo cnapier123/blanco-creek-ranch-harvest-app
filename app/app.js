@@ -1098,7 +1098,12 @@ function fillFromScan(reading, a) {
   put('species', species, 'species', unsure.has('species'));
   if (species === 'other') put('species_other', a.species.trim(), 'species name', unsure.has('species'));
   put('sex', sex, 'sex', unsure.has('sex'));
-  put('pasture', scan.pasture, 'pasture');
+  // The paper has no box for the blind or lactation, so hunters write them on the sheet. A numbered blind also tells the pasture.
+  const blind = blindKey(a.blind), blindIn = pastureOfBlind(blind);
+  put('pasture', scan.pasture || blindIn, 'pasture', !scan.pasture && unsure.has('blind'));
+  put('blind', blind, 'blind', unsure.has('blind') || (blindIn && scan.pasture && blindIn !== scan.pasture));
+  if (blindIn && scan.pasture && blindIn !== scan.pasture) notes.push(`Blind ${blind} is in the ${blindIn} pasture, but the paper says ${scan.pasture}.`);
+  if (sex === 'doe' && /^(yes|no)$/i.test(a.lactating)) put('lactating', a.lactating.toLowerCase(), 'lactating', unsure.has('lactating'));
   put('tag_no', tag, 'tag number', unsure.has('tag'));
   if (tag) autoTag = '';
 
@@ -1294,7 +1299,7 @@ $('formsGet').addEventListener('click', async () => {
 
 // The block Claude writes, in the format in FORMS.md. Anything missing counts as blank on the paper.
 const SCAN_FORMS = ['buck_sheet', 'doe_sheet', 'tpwd_log'];
-const SCAN_TEXT = ['tag', 'date', 'species', 'sex', 'age', 'weight', 'weight_kind', 'hunter', 'license', 'address', 'points_right', 'points_left', 'inside_spread', 'total_right', 'total_left', 'grand_total'];
+const SCAN_TEXT = ['tag', 'date', 'species', 'sex', 'age', 'weight', 'weight_kind', 'blind', 'lactating', 'hunter', 'license', 'address', 'points_right', 'points_left', 'inside_spread', 'total_right', 'total_left', 'grand_total'];
 function parseReadings(text) {
   const from = text.indexOf('{'), to = text.lastIndexOf('}');
   let data; try { data = JSON.parse(text.slice(from, to + 1)); } catch { throw new Error('That does not look like the whole block. Copy all of it, from the first { to the last }.'); }
@@ -1336,7 +1341,7 @@ function renderImport() {
   const n = importRows.filter(x => x.pick).length, open = importRows.filter(x => x.state !== 'done').length;
   $('importList').innerHTML = !importRows.length ? '' : `<ul class="imports">${importRows.map((x, i) => {
     const r = x.rec, say = r || { species: scanSpecies(x.a.species, x.f.form !== 'tpwd_log'), sex: x.a.sex }, lic = r && !x.a.license && r.hunter_license ? ' (from an earlier record)' : '';
-    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
+    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.blind && `blind ${r.blind}`, r.lactating != null && (r.lactating ? 'lactating' : 'not lactating'), r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
     return `<li class="${x.state}"><label><input type="checkbox" data-i="${i}"${x.pick ? ' checked' : ''}${x.state === 'ok' ? '' : ' disabled'}><b>${x.tag ? `Tag ${esc(x.tag)}` : 'No tag'} ${esc(r ? animalLabel(r) : [SPECIES[say.species] || say.species, say.sex].filter(Boolean).join(' '))}</b></label>${x.state === 'done' ? '<span class="tag">Already in the records</span>' : ''}
       <p>${esc(facts.filter(Boolean).join(' · '))}</p>${x.notes.length ? `<ul>${x.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${x.state === 'done' ? '' : `<button type="button" class="ghost" data-open="${i}">Open in the form</button>`}</li>`; }).join('')}</ul>`;
   $('importBar').hidden = !open; $('importSave').disabled = !n;
