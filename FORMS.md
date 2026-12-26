@@ -29,7 +29,8 @@ and address come along. Put the log's other animals in a `tpwd_log` form.
 - Measurements are inches and eighths: `17 3/8`, `17` or `3/8`. A scorer's `17-3` means `17 3/8`: write it that way.
 - `measurements`: lines `F`, `G1` to `G7`, `H1` to `H4`. The Right Antler column is the one on the left. Follow each printed row
   across, because photos are often tilted.
-- `abnormal_right`, `abnormal_left`: each length in the Abnormal Points box. `inside_spread`: line D, not the spread credit.
+- `abnormal_right`, `abnormal_left`: each length in the Abnormal Points box, with the kind of point after it if
+  someone wrote it, such as `5 2/8 drop tine`. `inside_spread`: line D, not the spread credit.
 - `total_right`, `total_left`, `grand_total`: as written on the sheet. The app uses them to catch a misread measurement.
 - `unsure`: names of fields still in doubt, such as `tag`, `hunter`, `inside_spread`, `abnormal` or a line like `G2`. The app
   leaves those animals unticked.

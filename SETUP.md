@@ -90,7 +90,7 @@ once first, so a pig can be saved without picking boar or sow.
 - **No signal?** Entries save on the tablet and upload automatically when the signal returns. The pill at the top right shows "All synced" or how many entries are waiting.
 - **Free plan pause:** Supabase pauses a free project after about a week with no activity. In the off-season, open the dashboard and click **Restore**; no data is lost. Upgrade to Pro if you want it always on.
 - **Weights:** enter live or dressed weight. The other is estimated using the ratio in Setup (default 0.78). Once 5 or more animals of a species have both weights entered, the ranch's own average is used instead.
-- **Scores:** B&C is the typical whitetail method from the official form: spread credit plus both antlers, minus side-to-side differences and abnormal points. It's a green score, not an official entry. SCI needs only main beam length; tines and circumferences are optional extras, all added with no deductions.
+- **Scores:** B&C is the typical whitetail method from the official form: spread credit plus both antlers, minus side-to-side differences and abnormal points. Each abnormal point is entered with its length and kind. As Boone and Crockett defines it, the gross score includes them; the net non-typical score, shown when a buck has any, adds them instead of taking them off. It's a green score, not an official entry. SCI needs only main beam length; tines and circumferences are optional extras, all added with no deductions.
 
 ## Enter the whitetail tag numbers
 

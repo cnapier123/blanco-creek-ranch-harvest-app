@@ -19,6 +19,8 @@ const BC_ROWS = [['F', 'F', 'Length of main beam'], ['G1', 'G-1', 'Length of fir
   ['H1', 'H-1', 'Circumference between burr and first point'], ['H2', 'H-2', 'Circumference between first and second points'],
   ['H3', 'H-3', 'Circumference between second and third points'], ['H4', 'H-4', 'Circumference between third and fourth points'],
   ['E', 'E', 'Total length of abnormal points'], ['A', 'A', 'Number of points on each antler']];
+// Kinds of abnormal point a hunter can pick. Anything else is typed in and saved as written.
+const AB_KINDS = ['Drop tine', 'Kicker or sticker', 'Split tine', 'Burr point'];
 const SCI_ROWS = [['MB','Main beam'],['P1','Brow tine'],['P2','2nd tine'],['P3','Other point'],['C1','Circ. C-1'],['C2','Circ. C-2'],['C3','Circ. C-3'],['C4','Circ. C-4']];
 const DEFAULTS = { ratio: 0.78, useRanch: true, rutWt: '11-15', rutAx: '06-15', device: 'Skinning shed' };
 
@@ -64,6 +66,11 @@ function eighths(x) {
   return e ? `${w} ${e}/8` : `${w}`;
 }
 
+// Exact for a sum that is not in eighths, such as 1.3.
+const inchText = x => Math.abs(x * 8 - Math.round(x * 8)) < 1e-6 ? eighths(x) : String(round3(x));
+
+// Gross is the typical frame plus all abnormal points, as Boone and Crockett defines it. The typical net takes the
+// abnormal points (E) off the frame, and the non-typical net adds them.
 function bcScore(m) {
   if (!m) return null;
   let c1 = 0, c2 = 0, c3 = 0, any = false;
@@ -76,10 +83,9 @@ function bcScore(m) {
   const D = nz(m.D);
   const longer = Math.max(nz(m.R_F), nz(m.L_F));
   const sc = longer ? Math.min(D, longer) : D;
-  c3 += nz(m.R_E) + nz(m.L_E);
   if (!any && !D) return null;
-  const gross = sc + c1 + c2;
-  return { sc, c1, c2, c3, gross, net: gross - c3 };
+  const e = nz(m.R_E) + nz(m.L_E), frame = sc + c1 + c2;
+  return { sc, c1, c2, c3, e, frame, gross: frame + e, net: frame - c3 - e, netNon: frame - c3 + e };
 }
 function sciScore(m) {
   if (!m) return null;
@@ -144,14 +150,63 @@ function measTable(rows, prefix, withDiff) {
   return `<thead><tr><th></th><th>Right</th><th>Left</th>${withDiff ? '<th>Diff</th>' : ''}</tr></thead><tbody>` +
     rows.map(([k, code, what]) => { const l = what ? `${code}. ${what}` : code; return `<tr><td>${what ? `<b>${code}</b><small>${what}</small>` : l}</td><td><input id="${prefix}_R_${k}" inputmode="text" aria-label="${l} right"></td><td><input id="${prefix}_L_${k}" inputmode="text" aria-label="${l} left"></td>${withDiff ? `<td class="diff" id="${prefix}_d_${k}"></td>` : ''}</tr>`; }).join('') + '</tbody>';
 }
+const usePad = matchMedia('(pointer: coarse)').matches; // see the number pad below
 $('bcTable').innerHTML = measTable(BC_ROWS, 'bc', true);
+
+/* ---------- abnormal points ---------- */
+// One row per point, like the Abnormal Points box on the paper sheet. Their total is line E, which can't be typed in.
+for (const s of ['R', 'L']) {
+  const e = $(`bc_${s}_E`); e.readOnly = true; e.tabIndex = -1; e.removeAttribute('inputmode');
+  e.addEventListener('click', () => $('abBox').scrollIntoView({ block: 'center' }));
+}
+const abRows = s => [...$('ab_' + s).children].map(row => ({ row, len: row.querySelector('.ablen'), kind: row.querySelector('.abkind'), other: row.querySelector('.abother') }));
+function addAbnormal(s, len = '', kind = '') {
+  const side = s === 'R' ? 'right' : 'left', own = kind && !AB_KINDS.includes(kind), row = document.createElement('div');
+  row.className = 'abrow';
+  row.innerHTML = `<input class="ablen" inputmode="${usePad ? 'none' : 'text'}" autocomplete="off" placeholder="Length" aria-label="Abnormal point length, ${side}">
+    <select class="abkind" aria-label="Kind of abnormal point, ${side}"><option value="">What kind?</option>${AB_KINDS.map(k => `<option>${k}</option>`).join('')}<option>Other</option></select>
+    <button type="button" class="ghost abrm" aria-label="Remove abnormal point, ${side}">✕</button>
+    <input class="abother" autocomplete="off" maxlength="60" placeholder="Describe it" aria-label="Describe the abnormal point, ${side}">`;
+  $('ab_' + s).append(row);
+  row.querySelector('.ablen').value = len;
+  row.querySelector('.abkind').value = own ? 'Other' : kind;
+  row.querySelector('.abother').value = own && kind !== 'Other' ? kind : '';
+  return row;
+}
+function setAbnormal(s, points) {
+  $('ab_' + s).replaceChildren();
+  for (const p of points) addAbnormal(s, p.len, p.kind);
+  totalAbnormal();
+}
+const readAbnormal = () => ['R', 'L'].flatMap(s => abRows(s).filter(p => p.len.value.trim())
+  .map(p => ({ side: s, len: p.len.value.trim(), kind: p.kind.value === 'Other' ? p.other.value.trim() || 'Other' : p.kind.value })));
+function totalAbnormal() {
+  for (const s of ['R', 'L']) {
+    let t = 0;
+    for (const { len, kind, other } of abRows(s)) {
+      other.hidden = kind.value !== 'Other';
+      len.style.borderColor = Number.isNaN(parseIn(len.value)) ? 'var(--bad)' : '';
+      t += nz(len.value);
+    }
+    $(`bc_${s}_E`).value = t ? inchText(t) : '';
+  }
+}
+// "right 5 2/8 drop tine, left 1 burr point", for lists and the spreadsheet.
+const abnormalText = r => (r.bc?.abnormal || []).map(p => `${p.side === 'R' ? 'right' : 'left'} ${p.len}${p.kind ? ' ' + p.kind.toLowerCase() : ''}`).join(', ');
+$('abBox').addEventListener('click', e => {
+  const add = e.target.closest('[data-add]'), rm = e.target.closest('.abrm');
+  if (add) addAbnormal(add.dataset.add).querySelector('.ablen').focus();
+  if (rm) { rm.closest('.check')?.classList.remove('check'); rm.closest('.abrow').remove(); }
+  if (add || rm) refreshForm();
+});
+
 $('sciTable').innerHTML = measTable(SCI_ROWS.slice(0, 1), 'sci', false);
 $('sciTable2').innerHTML = measTable(SCI_ROWS.slice(1), 'sci', false);
 
 /* ---------- number pad for the score boxes ---------- */
 // Phone number pads often have no slash or space, so on touch screens the B&C and SCI boxes open this pad,
 // which has the eighths on it, in place of the device keyboard. With a mouse they are ordinary text boxes.
-const padBoxes = [...document.querySelectorAll('#bcBox input[inputmode], #sciBox input[inputmode]')];
+const padBoxes = () => [...document.querySelectorAll('#bcBox input[inputmode], #sciBox input[inputmode]')];
 let padFor = null;
 $('pad').innerHTML = `<div class="padfr">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button type="button" data-k="${n}/8">${n}/8</button>`).join('')}</div><div class="padkeys">` +
   [['1'], ['2'], ['3'], ['back', '⌫', 'Delete'], ['4'], ['5'], ['6'], ['done', 'Done'], ['7'], ['8'], ['9'], ['next', 'Next'], ['.', '.', 'Decimal point'], ['0']]
@@ -166,7 +221,7 @@ function padType(value, k) {
   if (k === '.') return num.includes('.') ? num : (num || '0') + '.';
   return join(num + k, frac);
 }
-const padNext = () => padBoxes.slice(padBoxes.indexOf(padFor) + 1).find(e => e.offsetParent);
+const padNext = () => padBoxes().slice(padBoxes().indexOf(padFor) + 1).find(e => e.offsetParent);
 function openPad(box) {
   padFor = box;
   $('pad').hidden = false;
@@ -181,13 +236,12 @@ function markPad() {
   const frac = padFor.value.match(/\d+\/\d+$/)?.[0];
   for (const b of $('pad').querySelectorAll('.padfr button')) b.classList.toggle('on', b.dataset.k === frac);
 }
-if (matchMedia('(pointer: coarse)').matches) {
-  for (const box of padBoxes) {
-    box.inputMode = 'none'; box.autocomplete = 'off';
-    box.addEventListener('focus', () => openPad(box));
-    box.addEventListener('blur', closePad);
-    box.addEventListener('input', () => { if (padFor === box) markPad(); });
-  }
+if (usePad) {
+  for (const box of padBoxes()) { box.inputMode = 'none'; box.autocomplete = 'off'; }
+  // Abnormal point boxes come and go, so the form listens for all of them.
+  $('f').addEventListener('focusin', e => { if (padBoxes().includes(e.target)) openPad(e.target); });
+  $('f').addEventListener('focusout', e => { if (padFor === e.target) closePad(); });
+  $('f').addEventListener('input', e => { if (padFor === e.target) markPad(); });
   $('pad').addEventListener('mousedown', e => e.preventDefault()); // keep the cursor in the box
   $('pad').addEventListener('click', e => {
     const k = e.target.closest('button')?.dataset.k;
@@ -208,6 +262,8 @@ let bcReqWas = false;
 function readBC() {
   const m = { D: $('bc_D').value, B: $('bc_B').value, C: $('bc_C').value };
   for (const [k] of BC_ROWS) { m['R_' + k] = $('bc_R_' + k).value; m['L_' + k] = $('bc_L_' + k).value; }
+  const ab = readAbnormal();
+  if (ab.length) m.abnormal = ab;
   return m;
 }
 function readSCI() {
@@ -249,6 +305,7 @@ function refreshForm() {
   $('rutNote').textContent = ph ? (ph === 'pre' ? 'Pre-rut' : 'Post-rut') : '';
 
   // B&C
+  totalAbnormal();
   const bc = bcScore(readBC());
   for (const [k] of BC_ROWS) {
     if (k === 'A') { $('bc_d_A').textContent = ''; continue; }
@@ -257,14 +314,15 @@ function refreshForm() {
     for (const [id, v] of [['bc_R_' + k, a], ['bc_L_' + k, b]]) $(id).style.borderColor = Number.isNaN(v) ? 'var(--bad)' : '';
   }
   $('bcLive').textContent = bc ? eighths(bc.net) : '—';
-  $('bcTotals').innerHTML = bc ? [['Spread credit', bc.sc], ['Right (col 1)', bc.c1], ['Left (col 2)', bc.c2], ['Gross', bc.gross], ['Deductions (col 3)', bc.c3], ['Net typical', bc.net, 'net']]
+  $('bcTotals').innerHTML = bc ? [['Spread credit', bc.sc], ['Right (col 1)', bc.c1], ['Left (col 2)', bc.c2], ...(bc.e ? [['Abnormal points (E)', bc.e]] : []), ['Gross', bc.gross], [bc.e ? 'Side to side differences' : 'Deductions (col 3)', bc.c3],
+    ...(bc.e ? [['Net non-typical', bc.netNon]] : []), ['Net typical', bc.net, 'net']]
     .map(([l, v, c]) => `<div class="${c || ''}"><span>${l}</span><b>${eighths(v)}</b></div>`).join('') : '';
   // SCI
   const s = sciScore(readSCI());
   $('sciLive').textContent = s != null ? eighths(s) : '—';
   const showBC = !$('bcBox').hidden && bc, showSCI = !$('sciBox').hidden && s != null;
   $('scoreFoot').hidden = !(showBC || showSCI);
-  $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · deductions ${eighths(bc.c3)}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
+  $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · ${bc.e ? `net non-typical ${eighths(bc.netNon)}` : `deductions ${eighths(bc.c3)}`}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
 }
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
@@ -273,6 +331,7 @@ function resetForm() {
   editing = null;
   draftId = uuid(); formPhotos = []; photoWarned = false; tagWarned = ''; autoTag = autoTagFor = '';
   $('f').reset();
+  setAbnormal('R', []); setAbnormal('L', []);
   $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
   $('harvest_date').value = today();
   $('formTitle').textContent = 'Log an animal';
@@ -314,6 +373,8 @@ function loadIntoForm(r) {
   const bc = r.bc || {}, sci = r.sci || {};
   for (const k of ['D', 'B', 'C']) $('bc_' + k).value = bc[k] || '';
   for (const [k] of BC_ROWS) { $('bc_R_' + k).value = bc['R_' + k] || ''; $('bc_L_' + k).value = bc['L_' + k] || ''; }
+  // Older records have only the total, which becomes one row.
+  for (const s of ['R', 'L']) setAbnormal(s, bc.abnormal ? bc.abnormal.filter(p => p.side === s) : bc[s + '_E'] ? [{ len: bc[s + '_E'] }] : []);
   for (const [k] of SCI_ROWS) { $('sci_R_' + k).value = sci['R_' + k] || ''; $('sci_L_' + k).value = sci['L_' + k] || ''; }
   $('sciMore').open = SCI_ROWS.slice(1).some(([k]) => sci['R_' + k] || sci['L_' + k]);
   $('formTitle').textContent = 'Edit animal';
@@ -339,6 +400,11 @@ function formMissing() {
   if ($('w_dressed').value && !(wd > 0)) miss.push('a valid dressed weight');
   const bad = [...document.querySelectorAll('.meas input')].some(i => !i.closest('[hidden]') && Number.isNaN(parseIn(i.value)));
   if (bad) miss.push('measurements as numbers (like 5 3/8)');
+  if (!$('bcBox').hidden) {
+    const ab = ['R', 'L'].flatMap(abRows);
+    if (!bad && ab.some(p => Number.isNaN(parseIn(p.len.value)))) miss.push('measurements as numbers (like 5 3/8)');
+    if (ab.some(p => !p.len.value.trim() && p.kind.value)) { miss.push('a length for each abnormal point'); $('bcBox').open = true; }
+  }
   if (bcRequired()) {
     const m = readBC(), need = [!(parseIn(m.D) > 0) && 'inside spread (D)', !(parseIn(m.R_F) > 0 && parseIn(m.L_F) > 0) && 'both main beams (F)'].filter(Boolean);
     if (need.length) { miss.push('the B&C score (at least ' + need.join(' and ') + ')'); $('bcBox').open = true; }
@@ -433,7 +499,7 @@ function fillSeason(sel, withAll) {
 function filtered() {
   const se = $('r_season').value, sp = $('r_species').value, pa = $('r_pasture').value, q = $('r_q').value.trim().toLowerCase();
   return live().filter(r => (!se || seasonOf(r.harvest_date) === se) && isSpecies(r, sp) && (!pa || r.pasture === pa) &&
-    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''} ${ranchNo(r)}`.toLowerCase().includes(q)))
+    (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''} ${ranchNo(r)} ${abnormalText(r)}`.toLowerCase().includes(q)))
     .sort((a, b) => b.harvest_date.localeCompare(a.harvest_date) || b.created_at.localeCompare(a.created_at));
 }
 const scoreText = r => r.bc_net != null ? `B&C ${eighths(r.bc_net)}` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
@@ -457,7 +523,7 @@ $('list').addEventListener('click', e => { const b = e.target.closest('.edit'); 
 const COLS = ['tag_no', 'harvest_date', 'species', 'species_other', 'sex', 'age', 'pasture', 'lactating', 'weight_live', 'weight_dressed', 'weight_estimated', 'bc_gross', 'bc_net', 'sci_score', 'points_r', 'points_l', 'blind', 'shot_yards', 'shot_time', 'weapon', 'caliber', 'shot_placement', 'ran_yards', 'hunter', 'hunter_license', 'hunter_address', 'notes', 'entered_by'];
 function csv() {
   const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-  return [COLS.concat('rut', 'ranch_no').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '', ranchNo(r)).join(','))].join('\n');
+  return [COLS.concat('rut', 'ranch_no', 'abnormal_points').join(','), ...filtered().map(r => COLS.map(c => q(r[c])).concat(rutPhase(r) || '', ranchNo(r), q(abnormalText(r))).join(','))].join('\n');
 }
 $('copyCsv').addEventListener('click', async () => { try { await navigator.clipboard.writeText(csv()); toast('CSV copied'); } catch { toast('Copy was blocked on this device'); } });
 $('dlCsv').addEventListener('click', () => {
@@ -1023,7 +1089,7 @@ let scan = null;        // the reading being filled in: { form, pasture }
 let scanFilled = {};    // box or button group -> the value the reading put there
 let scanNotes = null;   // what to tell the person about it
 let scanWarned = false;
-const scanHolder = key => $(key) ? $(key).closest('td, .fld') : document.querySelector(`input[name=${key}]`).closest('fieldset');
+const scanHolder = key => /^bc_[RL]_E$/.test(key) ? $('ab_' + key[3]).closest('.abcol') : $(key) ? $(key).closest('td, .fld') : document.querySelector(`input[name=${key}]`).closest('fieldset');
 const uncheckedLabels = () => [...document.querySelectorAll('#f .check')].map(e => e.dataset.scan);
 function clearScanMarks() {
   for (const e of document.querySelectorAll('#f .check')) e.classList.remove('check');
@@ -1041,6 +1107,11 @@ function scanAge(s) {
   if (/fawn/i.test(s)) return { age: '0.5', guess: true };
   const m = s.replace(/½|\s*1\/2/, '.5').match(/^\D*(\d{1,2})(\.5)?\s*(\+|y.*)?$/i);
   return m ? { age: +m[1] >= 7 ? '7.5+' : m[1] + '.5', guess: !m[2] } : null;
+}
+function scanKind(s) {
+  s = s.trim();
+  const i = [/drop/i, /kick|stick/i, /split|fork/i, /burr/i].findIndex(re => re.test(s));
+  return i < 0 ? s : AB_KINDS[i];
 }
 function scanSpecies(s, sheet) {
   if (sheet || /^\s*(wtd?|white.*)\s*$/i.test(s)) return 'whitetail';
@@ -1066,7 +1137,7 @@ function scanTotals(a, m) {
   const say = (what, p, x) => out.push(`${what} on the paper is ${eighths(p)}, but the measurements read from it add up to ${eighths(x)}. Look for a wrong one.`);
   if (r != null && !near(r, sc.c1, sc.c1 + er)) say('The right antler total', r, sc.c1);
   if (l != null && !near(l, sc.c2, sc.c2 + el)) say('The left antler total', l, sc.c2);
-  if (g != null && !near(g, sc.gross, sc.gross + er + el, sc.gross - er - el, sc.net, sc.c1 + sc.c2, sc.c1 + sc.c2 + er + el)) say('The grand total', g, sc.gross);
+  if (g != null && !near(g, sc.gross, sc.frame, sc.net, sc.netNon, sc.c1 + sc.c2, sc.c1 + sc.c2 + er + el)) say('The grand total', g, sc.gross);
   return out;
 }
 
@@ -1077,7 +1148,7 @@ function fillFromScan(reading, a) {
   const tag = a.tag.replace(/\D/g, '');
   if (Object.keys(scanFilled).length && (tag || !sheet) && tag !== (scanFilled.tag_no || '')) {
     for (const [k, v] of Object.entries(scanFilled)) {
-      if ($(k)) { if ($(k).value.trim() === v) $(k).value = k === 'harvest_date' ? today() : ''; }
+      if ($(k)) { if ($(k).value.trim() === v) { $(k).value = k === 'harvest_date' ? today() : ''; if (/^bc_[RL]_E$/.test(k)) setAbnormal(k[3], []); } }
       else if (radio(k) === v) setRadio(k, '');
     }
     clearScanMarks();
@@ -1155,9 +1226,13 @@ function fillFromScan(reading, a) {
       measure('R_' + line, right, `${code} right`, unsure.has(line)); measure('L_' + line, left, `${code} left`, unsure.has(line));
     }
     for (const [key, l, side] of [['R_E', a.abnormal_right, 'right'], ['L_E', a.abnormal_left, 'left']]) {
-      const xs = l.filter(x => x.trim()).map(scanInches);
-      if (xs.includes(null)) lost.push(`E ${side}`);
-      else if (xs.length) measure(key, eighths(xs.reduce((t, x) => t + parseIn(x), 0)), `E ${side}`, unsure.has('abnormal'));
+      // A length can have the kind of point after it, such as "5 2/8 drop tine".
+      const points = l.filter(x => x.trim()).map(x => { const [, len, kind] = x.trim().match(/^([^a-z]*)(.*)$/is); return { len: scanInches(len), kind: scanKind(kind) }; });
+      if (points.some(p => !p.len)) { lost.push(`abnormal points, ${side}`); continue; }
+      if (!points.length) continue;
+      const total = inchText(points.reduce((t, p) => t + parseIn(p.len), 0)), box = $('bc_' + key), was = box.value;
+      measure(key, total, `abnormal points ${side}`, unsure.has('abnormal'));
+      if (box.value !== was) setAbnormal(key[0], points);
     }
     $('bcBox').open = true;
     notes.push(...scanTotals(a, m));
@@ -1341,7 +1416,7 @@ function renderImport() {
   const n = importRows.filter(x => x.pick).length, open = importRows.filter(x => x.state !== 'done').length;
   $('importList').innerHTML = !importRows.length ? '' : `<ul class="imports">${importRows.map((x, i) => {
     const r = x.rec, say = r || { species: scanSpecies(x.a.species, x.f.form !== 'tpwd_log'), sex: x.a.sex }, lic = r && !x.a.license && r.hunter_license ? ' (from an earlier record)' : '';
-    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.blind && `blind ${r.blind}`, r.lactating != null && (r.lactating ? 'lactating' : 'not lactating'), r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
+    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.blind && `blind ${r.blind}`, r.lactating != null && (r.lactating ? 'lactating' : 'not lactating'), r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, abnormalText(r) && `abnormal points: ${abnormalText(r)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
     return `<li class="${x.state}"><label><input type="checkbox" data-i="${i}"${x.pick ? ' checked' : ''}${x.state === 'ok' ? '' : ' disabled'}><b>${x.tag ? `Tag ${esc(x.tag)}` : 'No tag'} ${esc(r ? animalLabel(r) : [SPECIES[say.species] || say.species, say.sex].filter(Boolean).join(' '))}</b></label>${x.state === 'done' ? '<span class="tag">Already in the records</span>' : ''}
       <p>${esc(facts.filter(Boolean).join(' · '))}</p>${x.notes.length ? `<ul>${x.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${x.state === 'done' ? '' : `<button type="button" class="ghost" data-open="${i}">Open in the form</button>`}</li>`; }).join('')}</ul>`;
   $('importBar').hidden = !open; $('importSave').disabled = !n;
