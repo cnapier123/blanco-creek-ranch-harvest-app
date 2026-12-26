@@ -36,6 +36,9 @@ and address come along. Put the log's other animals in a `tpwd_log` form.
   leaves those animals unticked.
 - `photo`: the photo's file name, such as `form-1a2b3c4d`, when it has one. The app uses it to mark the photo as entered.
 
+An animal that is already in the app can be sent again. Give everything on the paper: the app fills in only what is blank on
+the saved record, and points out where the two disagree.
+
 ## The block
 
 ```json

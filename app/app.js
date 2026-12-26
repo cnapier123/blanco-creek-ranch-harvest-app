@@ -352,7 +352,7 @@ function fillHunterList() {
 }
 $('cancelEdit').addEventListener('click', resetForm);
 
-function loadIntoForm(r) {
+function fillForm(r) {
   resetForm();
   editing = r.id;
   formPhotos = Array.isArray(r.photos) ? [...r.photos] : [];
@@ -383,6 +383,9 @@ function loadIntoForm(r) {
   refreshForm();
   if (shed.on) applyHunter();
   renderPaper();
+}
+function loadIntoForm(r) {
+  fillForm(r);
   location.hash = '#log';
   scrollTo(0, 0);
 }
@@ -422,11 +425,11 @@ $('f').addEventListener('submit', e => {
   if (unchecked.length && !scanWarned) { scanWarned = true; $('formErr').textContent = `Hard to read on the paper: ${unchecked.join(', ')}. Check against the paper, then tap Save again.`; document.querySelector('#f .check').scrollIntoView({ block: 'center' }); return; }
   if (!pig && sx === 'buck' && !formPhotos.length && !photoWarned) { photoWarned = true; $('formErr').textContent = 'No antler photo yet. Tap Take antler photo, or tap Save again to save without one.'; $('photoBtn').scrollIntoView({ block: 'center' }); return; }
   $('formErr').textContent = '';
-  const rec = recordFromForm();
+  const rec = recordFromForm(), fromPaper = !!scanNotes;
   keepRecord(rec);
   toast(editing ? 'Changes saved' : `Saved: ${rec.tag_no ? `tag ${rec.tag_no}, ` : ''}${animalLabel(rec)}${rec.weight_dressed ? `, ${Math.round(rec.weight_dressed)} lb dressed` : rec.weight_live ? `, ${Math.round(rec.weight_live)} lb live` : ''}`);
   resetForm();
-  settleForms();
+  settleForms(fromPaper ? [rec.id] : []);
   sync();
 });
 function keepRecord(rec) {
@@ -1089,11 +1092,12 @@ let scan = null;        // the reading being filled in: { form, pasture }
 let scanFilled = {};    // box or button group -> the value the reading put there
 let scanNotes = null;   // what to tell the person about it
 let scanWarned = false;
+let scanKept = [];      // boxes where the paper disagrees with what was already entered
 const scanHolder = key => /^bc_[RL]_E$/.test(key) ? $('ab_' + key[3]).closest('.abcol') : $(key) ? $(key).closest('td, .fld') : document.querySelector(`input[name=${key}]`).closest('fieldset');
 const uncheckedLabels = () => [...document.querySelectorAll('#f .check')].map(e => e.dataset.scan);
 function clearScanMarks() {
   for (const e of document.querySelectorAll('#f .check')) e.classList.remove('check');
-  scanFilled = {}; scanNotes = null; scanWarned = false;
+  scanFilled = {}; scanNotes = null; scanWarned = false; scanKept = [];
   renderScan();
 }
 
@@ -1141,6 +1145,10 @@ function scanTotals(a, m) {
   return out;
 }
 
+// The same value written two ways, such as 4 4/8 and 4 1/2, is no disagreement.
+const plain = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const sameValue = (key, a, b) => a === b || (/^(bc|w)_/.test(key) ? parseIn(a) === parseIn(b) : key === 'blind' ? blindKey(a) === blindKey(b) : /^(hunter|species_other)/.test(key) && plain(a) === plain(b));
+
 function fillFromScan(reading, a) {
   scan = reading;
   const sheet = scan.form !== 'tpwd_log', unsure = new Set(a.unsure), notes = [], kept = [], lost = [];
@@ -1155,15 +1163,20 @@ function fillFromScan(reading, a) {
   }
   scanWarned = false; fillHunterList();
   const replaceable = { tag_no: autoTag, harvest_date: editing ? null : today(), hunter_license: autoFilled.lic, hunter_address: autoFilled.addr };
-  // Puts one value in the form, unless a person already entered something else there.
+  // Puts one value in the form, unless a person already entered something else there. True if it went in.
   const put = (key, value, label, check) => {
-    if (!value) return;
+    if (!value) return false;
     const box = $(key), now = box ? box.value.trim() : radio(key);
-    if (now && now !== scanFilled[key] && now !== replaceable[key]) { if (now !== value) kept.push(`${label} (the paper says ${value})`); return; }
+    if (now && now !== scanFilled[key] && now !== replaceable[key]) {
+      const same = sameValue(key, now, value);
+      if (!same) { kept.push(`${label} ${now} (the paper says ${value})`); scanKept.push(key); }
+      if (!same || key !== 'tag_no') return false; // a doubtful tag still gets marked, since it decides which deer this is
+    }
     if (box) box.value = value; else setRadio(key, value);
     scanFilled[key] = value;
     const holder = scanHolder(key);
     holder.classList.toggle('check', !!check); holder.dataset.scan = label;
+    return true;
   };
   const species = scanSpecies(a.species, sheet), sex = scan.form === 'buck_sheet' ? 'buck' : scan.form === 'doe_sheet' ? 'doe' : a.sex;
   put('species', species, 'species', unsure.has('species'));
@@ -1184,14 +1197,15 @@ function fillFromScan(reading, a) {
   } else if (!editing) notes.push('No date of kill on the paper, so check the date below.');
   if (a.age.trim()) {
     const g = scanAge(a.age);
-    if (g) { put('age', g.age, 'age', g.guess || unsure.has('age')); if (g.guess) notes.push(`Age is "${a.age.trim()}" on the paper and was set to ${g.age}.`); } else lost.push('age');
+    if (g) { if (put('age', g.age, 'age', g.guess || unsure.has('age')) && g.guess) notes.push(`Age is "${a.age.trim()}" on the paper and was set to ${g.age}.`); } else lost.push('age');
   }
   if (a.weight.trim()) {
     const w = a.weight.match(/\d{1,3}(\.\d)?/)?.[0];
     if (!w || !(+w > 0)) lost.push('weight');
     else {
-      put(a.weight_kind === 'live' ? 'w_live' : 'w_dressed', w, 'weight', unsure.has('weight'));
-      if (!a.weight_kind) notes.push(`${w} lb was entered as field dressed, the ranch's usual. If it was a live weight, move it to Live.`);
+      // With no kind on the paper, a weight that matches the saved live weight is that one, not a dressed weight.
+      const live = a.weight_kind === 'live' || (!a.weight_kind && parseFloat($('w_live').value) === +w);
+      if (put(live ? 'w_live' : 'w_dressed', w, live ? 'live weight' : 'dressed weight', unsure.has('weight')) && !a.weight_kind) notes.push(`${w} lb was entered as field dressed, the ranch's usual. If it was a live weight, move it to Live.`);
     }
   }
 
@@ -1210,7 +1224,7 @@ function fillFromScan(reading, a) {
     if (!v.trim()) continue;
     if (!/^\d{1,2}$/.test(v.trim())) { lost.push(`points, ${side}`); continue; }
     put(id, v.trim(), `points, ${side}`, unsure.has('points_' + side));
-    if (sheet) put(side === 'right' ? 'bc_R_A' : 'bc_L_A', v.trim(), `A ${side}`);
+    if (sheet && +$(id).value === +v) put(side === 'right' ? 'bc_R_A' : 'bc_L_A', v.trim(), `A ${side}`);
   }
   if (scan.form === 'buck_sheet') {
     const m = {};
@@ -1390,12 +1404,57 @@ function parseReadings(text) {
 }
 const tagOf = a => a.tag.replace(/\D/g, '');
 const recordOfTag = tag => tag && live().find(r => r.tag_no === tag);
+// A form for a deer that is already saved fills in its blanks. Nothing that was entered before is ever changed.
+const BLANKS = [['age', 'age'], ['blind', 'blind'], ['lactating', 'lactating'], ['points_r', 'points right'], ['points_l', 'points left'], ['hunter', 'hunter'], ['hunter_license', 'license'], ['hunter_address', 'address']];
+const isBlank = v => v == null || String(v).trim() === '';
+function addBlanks(r, from) {
+  const out = { ...r }, added = [];
+  for (const [k, l] of BLANKS) if (isBlank(r[k]) && !isBlank(from[k])) { out[k] = from[k]; added.push(`${l} ${k === 'lactating' ? (from[k] ? 'yes' : 'no') : from[k]}`); }
+  // An estimated weight counts as blank, so a real one replaces it.
+  const real = (x, k) => x['weight_' + k] != null && x.weight_estimated !== k, fresh = ['live', 'dressed'].filter(k => real(from, k) && !real(r, k));
+  if (fresh.length) {
+    const had = ['live', 'dressed'].find(k => real(r, k));
+    for (const k of ['live', 'dressed']) if (k !== had) out['weight_' + k] = from['weight_' + k];
+    out.weight_estimated = had ? null : from.weight_estimated;
+    for (const k of fresh) added.push(`${from['weight_' + k]} lb ${k}`);
+  }
+  if (from.bc) {
+    const bc = { ...r.bc }, keys = Object.keys(from.bc).filter(k => k !== 'abnormal' && isBlank(bc[k]) && !isBlank(from.bc[k]));
+    for (const k of keys) {
+      bc[k] = from.bc[k];
+      if (/^[RL]_E$/.test(k)) bc.abnormal = [...(bc.abnormal || []), ...(from.bc.abnormal || []).filter(p => p.side === k[0])];
+    }
+    const sc = keys.length && bcScore(bc);
+    if (sc) {
+      Object.assign(out, { bc, bc_gross: round3(sc.gross), bc_net: round3(sc.net) });
+      added.push(`${r.bc ? `${keys.length} missing B&C measurement${keys.length === 1 ? '' : 's'}` : 'B&C score'} (gross ${eighths(sc.gross)}, net ${eighths(sc.net)})`);
+    }
+  }
+  return { out, added };
+}
+function checkSaved(f, a, saved, again) {
+  const x = { f, a, tag: saved.tag_no, into: saved.id, notes: [], state: 'done' };
+  fillForm(saved); fillFromScan(f, a);
+  const from = recordFromForm();
+  // The form fills these in from the hunter's other records. Only what is on this paper goes on a saved deer.
+  for (const k of ['hunter_license', 'hunter_address']) if (!scanFilled[k]) from[k] = null;
+  const { out, added } = addBlanks(saved, from), clash = scanKept.filter(k => /^(species|sex|pasture|harvest_date|hunter)$/.test(k));
+  x.notes = scanNotes.filter(n => added.length || /^Kept/.test(n)).filter(n => !/ranch's usual/.test(n)).map(n => n.replace('Marked in red to check:', 'Hard to read on the paper:'));
+  if (!added.length) return x;
+  const part = out.bc !== saved.bc && !(parseIn(out.bc.D) > 0 && parseIn(out.bc.R_F) > 0 && parseIn(out.bc.L_F) > 0), twice = live().filter(r => r.tag_no === saved.tag_no).length > 1;
+  if (clash.length) x.notes.unshift('This may be a different deer. Check the tag number.');
+  if (part) x.notes.unshift('The B&C score needs the inside spread (D) and both main beams (F).');
+  if (twice) x.notes.unshift('More than one saved animal has this tag. Fix that in Records first.');
+  if (again) x.notes.unshift('This tag is in the block twice. Save the first one, then show the preview again.');
+  const ok = !part && !twice && !again;
+  return { ...x, from, added, saved, state: ok ? 'ok' : 'open', pick: ok && !clash.length && !uncheckedLabels().length };
+}
 // Runs every reading through the entry form, so a batch gets the same checks and estimates as one typed by hand.
 function checkReadings() {
   const seen = new Set();
   importRows = readings.flatMap(f => f.animals.map(a => ({ f, a }))).map(({ f, a }) => {
     const tag = tagOf(a), dup = recordOfTag(tag);
-    if (dup) return { f, a, tag, state: 'done', notes: [] };
+    if (dup) { const x = checkSaved(f, a, dup, seen.has(tag)); seen.add(tag); return x; }
     if (tag && seen.has(tag)) return { f, a, tag, state: 'open', notes: ['This tag is in the block twice.'] };
     seen.add(tag);
     resetForm(); fillFromScan(f, a);
@@ -1416,8 +1475,8 @@ function renderImport() {
   const n = importRows.filter(x => x.pick).length, open = importRows.filter(x => x.state !== 'done').length;
   $('importList').innerHTML = !importRows.length ? '' : `<ul class="imports">${importRows.map((x, i) => {
     const r = x.rec, say = r || { species: scanSpecies(x.a.species, x.f.form !== 'tpwd_log'), sex: x.a.sex }, lic = r && !x.a.license && r.hunter_license ? ' (from an earlier record)' : '';
-    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.blind && `blind ${r.blind}`, r.lactating != null && (r.lactating ? 'lactating' : 'not lactating'), r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, abnormalText(r) && `abnormal points: ${abnormalText(r)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : [x.a.date, x.a.hunter];
-    return `<li class="${x.state}"><label><input type="checkbox" data-i="${i}"${x.pick ? ' checked' : ''}${x.state === 'ok' ? '' : ' disabled'}><b>${x.tag ? `Tag ${esc(x.tag)}` : 'No tag'} ${esc(r ? animalLabel(r) : [SPECIES[say.species] || say.species, say.sex].filter(Boolean).join(' '))}</b></label>${x.state === 'done' ? '<span class="tag">Already in the records</span>' : ''}
+    const facts = r ? [r.harvest_date, `${r.pasture} pasture`, r.blind && `blind ${r.blind}`, r.lactating != null && (r.lactating ? 'lactating' : 'not lactating'), r.age && `${r.age} yrs`, r.weight_dressed && `${wTxt(r, 'weight_dressed')} lb dressed`, r.points_r != null && `${r.points_r} x ${r.points_l ?? '?'} points`, r.bc_gross != null && `gross ${eighths(r.bc_gross)}, net ${eighths(r.bc_net)}`, abnormalText(r) && `abnormal points: ${abnormalText(r)}`, r.hunter, r.hunter_license && `license ${r.hunter_license}${lic}`, r.hunter_address] : x.into ? [x.added && `Fills in ${x.added.join(', ')}`] : [x.a.date, x.a.hunter];
+    return `<li class="${x.state}"><label><input type="checkbox" data-i="${i}"${x.pick ? ' checked' : ''}${x.state === 'ok' ? '' : ' disabled'}><b>${x.tag ? `Tag ${esc(x.tag)}` : 'No tag'} ${esc(r || x.saved ? animalLabel(r || x.saved) : [SPECIES[say.species] || say.species, say.sex].filter(Boolean).join(' '))}</b></label>${x.state === 'done' || x.into ? `<span class="tag">${x.filled ? 'Blanks filled in' : 'Already in the records'}</span>` : ''}
       <p>${esc(facts.filter(Boolean).join(' · '))}</p>${x.notes.length ? `<ul>${x.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${x.state === 'done' ? '' : `<button type="button" class="ghost" data-open="${i}">Open in the form</button>`}</li>`; }).join('')}</ul>`;
   $('importBar').hidden = !open; $('importSave').disabled = !n;
   $('importSave').textContent = n ? `Save ${n} animal${n === 1 ? '' : 's'}` : 'Tick the animals to save';
@@ -1435,20 +1494,24 @@ $('importList').addEventListener('change', e => { importRows[+e.target.dataset.i
 $('importList').addEventListener('click', e => {
   const x = importRows[e.target.dataset.open]; if (!x) return;
   if (formBusy()) { $('importErr').textContent = 'There is an unsaved entry on the Log animal tab. Save or clear it first.'; return; }
-  resetForm(); fillFromScan(x.f, x.a);
+  if (x.into) { if (!records[x.into] || records[x.into].deleted) { $('importErr').textContent = 'That animal is no longer in the records. Show the preview again.'; return; } fillForm(records[x.into]); } else resetForm();
+  fillFromScan(x.f, x.a);
   location.hash = '#log'; scrollTo(0, 0);
 });
 $('importSave').addEventListener('click', () => {
-  const now = new Date().toISOString(), rows = importRows.filter(x => x.pick && x.rec && !recordOfTag(x.tag));
+  const now = new Date().toISOString(), rows = importRows.filter(x => x.pick && x.rec && !recordOfTag(x.tag)), fills = importRows.filter(x => x.pick && x.into);
   for (const { rec } of rows) keepRecord({ ...rec, created_at: now, updated_at: now });
-  for (const x of rows) { x.state = 'done'; x.pick = false; x.notes = []; }
-  toast(`${rows.length} animal${rows.length === 1 ? '' : 's'} saved`);
+  // Works from the record as it is now, since someone may have changed it after the preview.
+  for (const x of fills) { const r = records[x.into]; if (r && !r.deleted) keepRecord({ ...addBlanks(r, x.from).out, updated_at: now }); }
+  for (const x of [...rows, ...fills]) { x.state = 'done'; x.pick = false; x.notes = []; x.filled = !!x.into; }
+  toast([rows.length && `${rows.length} animal${rows.length === 1 ? '' : 's'} saved`, fills.length && `${fills.length} filled in`].filter(Boolean).join(', '));
   settleForms(); sync();
 });
 // After a save: an animal counts as in once its tag is in the records, and a photo is done when all its animals are.
-function settleForms() {
+// One that was in before counts once its blanks were saved from the paper.
+function settleForms(byHand = []) {
   if (!readings.length) return;
-  for (const x of importRows) if (x.state !== 'done' && recordOfTag(x.tag)) Object.assign(x, { state: 'done', pick: false, notes: [] });
+  for (const x of importRows) if (x.state !== 'done' && (x.into ? byHand.includes(x.into) && (x.filled = true) : recordOfTag(x.tag))) Object.assign(x, { state: 'done', pick: false, notes: [] });
   renderImport();
   const left = new Set(importRows.filter(x => x.state !== 'done').map(x => x.f.photo));
   const done = new Set(readings.map(f => f.photo).filter(p => p && !left.has(p)));

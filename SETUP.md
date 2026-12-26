@@ -108,7 +108,8 @@ Run `supabase/migrations/20261224213000_form_photos.sql` once in the Supabase SQ
 2. **Every so often, on a full account:** open **Paper forms**, tap **Get photos** and send them to Claude in the ranch's
    Claude project. Check what Claude read, then ask for the block to paste.
 3. Paste the block under **Add what Claude read** and tap **Show a preview**. Animals that are ready are ticked. Anything
-   missing, hard to read or already in the records is pointed out, and can be opened in the form to finish by hand.
+   missing or hard to read is pointed out, and can be opened in the form to finish by hand. For an animal already in the
+   records, the form fills in what is blank, such as the B&C score, and never changes what was entered before.
 4. Tap **Save**. A photo leaves the list once all the animals on it are in the records.
 
 The photos show hunters' names, licenses and addresses. They are kept in the private photo storage, under `paper/`.
