@@ -212,3 +212,10 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 .formpics label,.imports label{display:flex;gap:10px;align-items:center;min-height:48px;padding:4px 10px;font-size:15px;font-weight:600}.formpics input,.imports input{width:24px;height:24px;min-height:0;flex:none;padding:0}
 .formsdone,.imports{list-style:none;margin:0;padding:0}.formsdone li{padding:8px 0;border-top:1px solid var(--line)}
 .imports>li{border-top:1px solid var(--line);padding:8px 0 14px}.imports label{padding:0;font-size:18px}.imports p{margin:0 0 6px}.imports ul{margin:0 0 8px;padding-left:20px;color:var(--bad)}.imports .done{opacity:.6}
+/* abnormal points */
+#abBox{margin-bottom:16px;border-block:1px solid var(--line);padding-block:14px}#abBox h3{font-size:20px}
+.abcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 24px}.abcol h4{margin:0 0 6px;font:600 16px Barlow,sans-serif}
+.abcol [data-add]{width:100%}
+.abrow{display:grid;grid-template-columns:92px minmax(0,1fr) 48px;gap:8px;margin-bottom:8px}.abrow .ablen{text-align:center;padding-inline:6px}.abrow .abrm{padding:0}.abrow .abother{grid-column:1/-1}
+.abcol.check::after{content:"Check this against the paper";color:var(--bad);font-weight:600;font-size:15px}
+.meas input:read-only{background:none;border-style:dashed}
