@@ -556,9 +556,10 @@ const PASTURES = ['River', 'Trophy'];
 const quotaGroups = (p, se) => QUOTA_GROUPS.filter(g => (!g.pastures || g.pastures.includes(p)) && (!g.old || quotas[quotaKey(se, p, g.key)] != null));
 
 // The biologist's whitetail buck classes (2026 recommendations). Scores are the gross
-// B&C score. A buck too big for management that isn't a trophy either counts as management, marked larger, and is shown in its
-// own color in the bar. One younger than 3.5 isn't counted, and one missing something is listed with what it needs.
+// B&C score. Every buck from 3.5 up that isn't a trophy counts as management, and the management bar is split at 150.
+// One younger than 3.5 isn't counted, and one missing something that decides its class is listed with what it needs.
 const BUCK_CLASSES = { super: 'Super trophy', trophy: 'Trophy', management: 'Management' };
+const BIG_SCORE = 150;
 const isWtBuck = r => r.species === 'whitetail' && r.sex === 'buck';
 // Main frame points: each beam tip plus its measured G points, when both sides have them. Otherwise the points entered on the form,
 // which can include extra points, so sheet says which it was.
@@ -574,16 +575,15 @@ function buckClass(r) {
   const need = what => ({ why: `needs ${what}` });
   if (!(age > 0)) return need('an age');
   if (age < 3.5) return { why: 'younger than 3.5', other: true };
+  if (age < 6.5) return { key: 'management' }; // too young for a trophy whatever its points and score
   if (pts == null) return need('points');
-  if (age >= 6.5 && pts >= 10 && score >= 200) return { key: 'super' };
+  if (pts >= 10 && score >= 200) return { key: 'super' };
   // Where a buck fits both management and trophy, it counts as management.
   if (pts <= 8) return { key: 'management' };
-  const mgmt = (pts === 9 && age >= 4.5) || (pts === 10 && age >= 5.5);
-  if (score == null && (mgmt || age >= 6.5)) return need('a B&C score');
-  if (mgmt && score < 150) return { key: 'management' };
-  if (!sheet && pts > 10 && !(score >= 150)) return need(`the B&C tine lengths, to tell its main frame from ${pts} total points`);
-  if (age >= 6.5 && (r.pasture === 'River' ? pts >= 10 || score >= 150 : pts >= 10 && score >= 160)) return { key: 'trophy' };
-  return { key: 'management', larger: true, why: `${pts} points${score == null ? '' : ` and ${eighths(score)}`} at ${r.age}` };
+  if (score == null) return need('a B&C score');
+  if (pts <= 10 && score < BIG_SCORE) return { key: 'management' };
+  if (!sheet && pts > 10 && score < BIG_SCORE) return need(`the B&C tine lengths, to tell its main frame from ${pts} total points`);
+  return { key: (r.pasture === 'River' ? pts >= 10 || score >= 150 : pts >= 10 && score >= 160) ? 'trophy' : 'management' };
 }
 let quotas = LS.get(K.quota, {}); // 'season start year|pasture|group key' -> number
 let quotaDirty = false, quotaNoTable = false;
@@ -595,23 +595,29 @@ function quotaCard(se, rs) {
   if (!rows.length) return `<p class="hint">No harvest quotas entered for ${esc(se)}. <a href="#setup">Add them in Setup</a></p>`;
   return `<div class="card"><h3>Harvest quotas</h3><div class="quotas">${rows.map(([p, l]) => `<div><h4>${esc(p)} pasture</h4>${l.map(({ g, q }) => {
     const hit = rs.filter(r => r.pasture === p && g.match(r)), n = hit.length, over = n > q;
-    const big = g.key === 'whitetail-buck-management' ? hit.filter(r => buckClass(r).larger).length : 0;
     const w = x => (x / Math.max(q, n, 1) * 100).toFixed(1);
+    // Management bucks are split by score, each part in its own color.
+    const parts = g.key !== 'whitetail-buck-management' ? [['', n]] : [
+      ['', hit.filter(r => r.bc_gross < BIG_SCORE && r.bc_gross != null).length, `under ${BIG_SCORE}`],
+      ['big', hit.filter(r => r.bc_gross >= BIG_SCORE).length, `at ${BIG_SCORE}+`],
+      ['nos', hit.filter(r => r.bc_gross == null).length, 'with no score']].filter(x => x[1]);
     return `<div class="quota${over ? ' over' : ''}"><span>${esc(g.label)}</span><b>${over ? `${n - q} over` : !q ? 'None for now' : n === q ? 'Quota met' : `${q - n} left`}</b>
-      <div class="t"><div class="f" style="width:${w(n - big)}%"></div>${big ? `<div class="f big" style="width:${w(big)}%"></div>` : ''}</div><small>${n} taken of ${q}${big ? `, <span class="bigkey">${big} of them larger</span>` : ''}</small></div>`;
+      <div class="t">${parts.map(([c, k]) => `<div class="f ${c}" style="width:${w(k)}%"></div>`).join('')}</div><small>${n} taken of ${q}${parts.map(([c, k, t]) => t ? ` <span class="key ${c}">${k} ${t}</span>` : '').join('')}</small></div>`;
   }).join('')}</div>`).join('')}</div>${buckList(se, rs)}</div>`;
 }
 // Bucks that are in no class are always showing, so none go missing. The rest are listed under their class.
 function buckList(se, rs) {
   if (!PASTURES.some(p => Object.keys(BUCK_CLASSES).some(k => quotas[quotaKey(se, p, 'whitetail-buck-' + k)] != null))) return '';
   const all = rs.filter(isWtBuck).map(r => ({ r, c: buckClass(r) })).sort((a, b) => logOrder(a.r, b.r));
-  const need = all.filter(x => !x.c.key && !x.c.other), other = all.filter(x => x.c.other), larger = all.filter(x => x.c.larger), counted = all.filter(x => x.c.key && !x.c.larger);
-  const row = ({ r, c }) => { const { pts, sheet } = framePoints(r); return `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(c.key && !c.larger ? BUCK_CLASSES[c.key] : c.why[0].toUpperCase() + c.why.slice(1))}</b><span>${esc([r.tag_no && 'Tag ' + r.tag_no, r.pasture, r.harvest_date, r.age && r.age + ' yrs', pts != null && pts + (sheet ? ' point main frame' : ' points'), r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.hunter].filter(Boolean).join(' · '))}</span></button></li>`; };
+  const need = all.filter(x => !x.c.key && !x.c.other), other = all.filter(x => x.c.other), counted = all.filter(x => x.c.key);
+  const mgmt = counted.filter(x => x.c.key === 'management'), big = mgmt.filter(x => x.r.bc_gross >= BIG_SCORE), nos = mgmt.filter(x => x.r.bc_gross == null);
+  const row = ({ r, c, head }) => { const { pts, sheet } = framePoints(r); return `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(head || (c.key ? BUCK_CLASSES[c.key] : c.why[0].toUpperCase() + c.why.slice(1)))}</b><span>${esc([r.tag_no && 'Tag ' + r.tag_no, r.pasture, r.harvest_date, r.age && r.age + ' yrs', pts != null && pts + (sheet ? ' point main frame' : ' points'), r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.hunter].filter(Boolean).join(' · '))}</span></button></li>`; };
   const list = (title, hint, l, cls = '') => l.length ? `<h4 class="noclass${cls}">${title}: ${l.length}</h4><p class="hint">${hint}</p><ul class="taken">${l.map(row).join('')}</ul>` : '';
   return list('Bucks that can\'t be sorted yet', 'They are not in the counts above. Tap one to add what is missing.', need) +
-    list('Larger bucks counted as management', 'They have too many points for their age or too high a score for a management buck, but don\'t make trophy.', larger, ' big') +
+    list('Management bucks with no score', 'They are in the counts above. Tap one to add its B&amp;C score, so it shows on the right side of 150.', nos.map(x => ({ ...x, head: 'Needs a B&C score' })), ' plain') +
+    list(`Management bucks at ${BIG_SCORE} or more`, 'They are too young, or short on points or score, to count as trophy.', big.map(x => ({ ...x, head: `${eighths(x.r.bc_gross)} at ${x.r.age}` })), ' plain') +
     list('Bucks younger than 3.5', 'They fit none of the biologist\'s classes, so they don\'t count against a quota.', other) +
-    (counted.length ? `<details class="more"><summary>Which class each other buck counted in</summary><ul class="taken">${counted.map(row).join('')}</ul></details>` : '');
+    (counted.length ? `<details class="more"><summary>Which class each buck counted in</summary><ul class="taken">${counted.map(row).join('')}</ul></details>` : '');
 }
 function renderQuotaForm(force) {
   const canEdit = !sb || !!user;

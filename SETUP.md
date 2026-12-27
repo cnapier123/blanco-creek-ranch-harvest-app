@@ -65,13 +65,13 @@ How it behaves:
 ## 6. Enter harvest quotas
 
 Run `supabase/migrations/20261223162000_harvest_quotas.sql` once in the Supabase SQL Editor. Then, once a season, type the
-biologist's numbers into **Setup > Harvest quotas**. Summary shows how many are left in each pasture. Enter 0 for
-"none" and leave a box blank for "no limit". Whitetail does count whatever their age. Whitetail bucks are sorted into management,
-trophy and super trophy from age, main frame points and gross B&C score (the rules are `buckClass` in `app/app.js`). A buck
-that fits both management and trophy counts as management. A buck too big for
-management that isn't a trophy also counts as management, in its own color in the bar. Bucks younger than 3.5 aren't counted, and
-bucks missing something are listed with what they need. Axis bucks and does have quotas in River. Pigs have one quota, for
-the River pasture, with boars and sows counted together.
+biologist's numbers into **Setup > Harvest quotas**. Summary shows how many are left in each pasture. Enter 0 for "none" and
+leave a box blank for "no limit". Whitetail does count whatever their age. Whitetail bucks are sorted into management, trophy
+and super trophy from age, main frame points and gross B&C score (the rules are `buckClass` in `app/app.js`). A buck that
+fits both management and trophy counts as management. Every other buck from 3.5 up counts as management, with one color in
+the bar for bucks under 150 and another for 150 and up. Bucks younger than 3.5 aren't counted, and bucks missing something
+are listed with what they need. Axis bucks and does have quotas in River. Pigs have one quota, for the River pasture, with
+boars and sows counted together.
 
 Pigs are logged with the **Pig** button. Only the date is required. Boar or sow, age, blind, weight and hunter are optional.
 They are saved to the River pasture and left off the TPWD field log. Run `supabase/migrations/20261223173000_pig_sex_optional.sql`
