@@ -556,7 +556,8 @@ const PASTURES = ['River', 'Trophy'];
 const quotaGroups = (p, se) => QUOTA_GROUPS.filter(g => (!g.pastures || g.pastures.includes(p)) && (!g.old || quotas[quotaKey(se, p, g.key)] != null));
 
 // The biologist's whitetail buck classes (2026 recommendations). Scores are the gross
-// B&C score. A buck that fits no class is shown in Summary as an other buck, and one missing something is listed with what it needs.
+// B&C score. A buck too big for management that isn't a trophy either counts as management, marked larger, and is shown in its
+// own color in the bar. One younger than 3.5 isn't counted, and one missing something is listed with what it needs.
 const BUCK_CLASSES = { super: 'Super trophy', trophy: 'Trophy', management: 'Management' };
 const isWtBuck = r => r.species === 'whitetail' && r.sex === 'buck';
 // Main frame points: each beam tip plus its measured G points, when both sides have them. Otherwise the points entered on the form,
@@ -582,7 +583,7 @@ function buckClass(r) {
   if (mgmt && score < 150) return { key: 'management' };
   if (!sheet && pts > 10 && !(score >= 150)) return need(`the B&C tine lengths, to tell its main frame from ${pts} total points`);
   if (age >= 6.5 && (r.pasture === 'River' ? pts >= 10 || score >= 150 : pts >= 10 && score >= 160)) return { key: 'trophy' };
-  return { why: `${pts} points${score == null ? '' : ` and ${eighths(score)}`} at ${r.age} fits no class`, other: true };
+  return { key: 'management', larger: true, why: `${pts} points${score == null ? '' : ` and ${eighths(score)}`} at ${r.age}` };
 }
 let quotas = LS.get(K.quota, {}); // 'season start year|pasture|group key' -> number
 let quotaDirty = false, quotaNoTable = false;
@@ -593,21 +594,24 @@ function quotaCard(se, rs) {
   const rows = PASTURES.map(p => [p, quotaGroups(p, se).map(g => ({ g, q: quotas[quotaKey(se, p, g.key)] })).filter(x => x.q != null)]).filter(([, l]) => l.length);
   if (!rows.length) return `<p class="hint">No harvest quotas entered for ${esc(se)}. <a href="#setup">Add them in Setup</a></p>`;
   return `<div class="card"><h3>Harvest quotas</h3><div class="quotas">${rows.map(([p, l]) => `<div><h4>${esc(p)} pasture</h4>${l.map(({ g, q }) => {
-    const n = rs.filter(r => r.pasture === p && g.match(r)).length, over = n > q;
+    const hit = rs.filter(r => r.pasture === p && g.match(r)), n = hit.length, over = n > q;
+    const big = g.key === 'whitetail-buck-management' ? hit.filter(r => buckClass(r).larger).length : 0;
+    const w = x => (x / Math.max(q, n, 1) * 100).toFixed(1);
     return `<div class="quota${over ? ' over' : ''}"><span>${esc(g.label)}</span><b>${over ? `${n - q} over` : !q ? 'None for now' : n === q ? 'Quota met' : `${q - n} left`}</b>
-      <div class="t"><div class="f" style="width:${q ? Math.min(100, n / q * 100).toFixed(1) : n ? 100 : 0}%"></div></div><small>${n} taken of ${q}</small></div>`;
+      <div class="t"><div class="f" style="width:${w(n - big)}%"></div>${big ? `<div class="f big" style="width:${w(big)}%"></div>` : ''}</div><small>${n} taken of ${q}${big ? `, <span class="bigkey">${big} of them larger</span>` : ''}</small></div>`;
   }).join('')}</div>`).join('')}</div>${buckList(se, rs)}</div>`;
 }
 // Bucks that are in no class are always showing, so none go missing. The rest are listed under their class.
 function buckList(se, rs) {
   if (!PASTURES.some(p => Object.keys(BUCK_CLASSES).some(k => quotas[quotaKey(se, p, 'whitetail-buck-' + k)] != null))) return '';
   const all = rs.filter(isWtBuck).map(r => ({ r, c: buckClass(r) })).sort((a, b) => logOrder(a.r, b.r));
-  const need = all.filter(x => !x.c.key && !x.c.other), other = all.filter(x => x.c.other), counted = all.filter(x => x.c.key);
-  const row = ({ r, c }) => { const { pts, sheet } = framePoints(r); return `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(c.key ? BUCK_CLASSES[c.key] : c.why[0].toUpperCase() + c.why.slice(1))}</b><span>${esc([r.tag_no && 'Tag ' + r.tag_no, r.pasture, r.harvest_date, r.age && r.age + ' yrs', pts != null && pts + (sheet ? ' point main frame' : ' points'), r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.hunter].filter(Boolean).join(' · '))}</span></button></li>`; };
-  const list = (title, hint, l) => l.length ? `<h4 class="noclass">${title}: ${l.length}</h4><p class="hint">${hint}</p><ul class="taken">${l.map(row).join('')}</ul>` : '';
+  const need = all.filter(x => !x.c.key && !x.c.other), other = all.filter(x => x.c.other), larger = all.filter(x => x.c.larger), counted = all.filter(x => x.c.key && !x.c.larger);
+  const row = ({ r, c }) => { const { pts, sheet } = framePoints(r); return `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(c.key && !c.larger ? BUCK_CLASSES[c.key] : c.why[0].toUpperCase() + c.why.slice(1))}</b><span>${esc([r.tag_no && 'Tag ' + r.tag_no, r.pasture, r.harvest_date, r.age && r.age + ' yrs', pts != null && pts + (sheet ? ' point main frame' : ' points'), r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.hunter].filter(Boolean).join(' · '))}</span></button></li>`; };
+  const list = (title, hint, l, cls = '') => l.length ? `<h4 class="noclass${cls}">${title}: ${l.length}</h4><p class="hint">${hint}</p><ul class="taken">${l.map(row).join('')}</ul>` : '';
   return list('Bucks that can\'t be sorted yet', 'They are not in the counts above. Tap one to add what is missing.', need) +
-    list('Other bucks', 'These fit none of the biologist\'s classes, so they don\'t count against a quota.', other) +
-    (counted.length ? `<details class="more"><summary>Which class each buck counted in</summary><ul class="taken">${counted.map(row).join('')}</ul></details>` : '');
+    list('Larger bucks counted as management', 'They have too many points for their age or too high a score for a management buck, but don\'t make trophy.', larger, ' big') +
+    list('Bucks younger than 3.5', 'They fit none of the biologist\'s classes, so they don\'t count against a quota.', other) +
+    (counted.length ? `<details class="more"><summary>Which class each other buck counted in</summary><ul class="taken">${counted.map(row).join('')}</ul></details>` : '');
 }
 function renderQuotaForm(force) {
   const canEdit = !sb || !!user;
