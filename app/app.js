@@ -784,6 +784,96 @@ function bars(items, unit) {
   const max = Math.max(1, ...items.map(i => i.v || 0));
   return `<div class="bars">${items.map(i => `<div class="brow"><span>${esc(i.l)}</span><div class="t"><div class="f ${i.alt ? 'alt' : ''}" style="width:${i.v ? (i.v / max * 100).toFixed(1) : 0}%"></div></div><em>${i.v == null ? '—' : Math.round(i.v) + unit}${i.n != null ? ` <span class="muted">(${i.n})</span>` : ''}</em></div>`).join('')}</div>`;
 }
+// Season charts, whitetail bucks only. Each is drawn as an SVG 340 units wide, about one card on a phone, so its text stays readable.
+const CW = 340, CH = 250, CX0 = 34, CX1 = 332, CY0 = 18, CY1 = 222; // CX and CY bound the plot inside the axis labels
+const AGE_BANDS = [['young', '4.5 or younger', a => a < 5], ['mid', '5.5', a => a < 6], ['old', '6.5 and older', () => true]];
+const PAST_KEYS = PASTURES.map(p => [p.toLowerCase(), p]);
+const dayNo = iso => Date.parse(iso + 'T00:00:00Z') / 864e5;
+const dayText = d => new Date(d * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const chartKey = keys => `<div class="ckey">${keys.map(([c, l]) => `<span class="${c}">${esc(l)}</span>`).join('')}</div>`;
+const missingNote = (n, what) => n ? ` ${n} buck${n === 1 ? ' isn\'t' : 's aren\'t'} shown, missing ${what}.` : '';
+// A y axis from lo to hi in round steps, none smaller than least. Returns the scale and its gridlines.
+function yAxis(lo, hi, least = 1) {
+  const step = [1, 2, 5, 10, 20, 25, 50, 100].find(s => s >= least && (hi - lo) / s <= 5) || 200;
+  const a = Math.floor(lo / step) * step, b = Math.max(a + step, Math.ceil(hi / step) * step);
+  const y = v => CY1 - (v - a) / (b - a) * (CY1 - CY0);
+  let g = '';
+  for (let v = a; v <= b; v += step) g += `<line class="grid" x1="${CX0}" x2="${CX1}" y1="${y(v)}" y2="${y(v)}"/><text x="${CX0 - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  return { y, g };
+}
+// Moves dots that would cover each other sideways, up to room either side of where they belong.
+function spread(dots, room) {
+  const done = [];
+  for (const d of dots.sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const x0 = d.x;
+    for (let k = 0; k * 4.5 <= room; k++) {
+      d.x = x0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 9;
+      if (!done.some(o => Math.hypot(o.x - d.x, o.y - d.y) < 8.9)) break;
+      d.x = x0;
+    }
+    done.push(d);
+  }
+  return done;
+}
+const buckLine = r => [r.age && r.age + ' yrs', r.pasture, r.harvest_date, r.bc_gross != null && eighths(r.bc_gross) + ' gross', r.weight_dressed && Math.round(r.weight_dressed) + ' lb dressed', r.tag_no && 'Tag ' + r.tag_no, r.hunter].filter(Boolean).join(' · ');
+const buckRow = (r, head) => `<li><button type="button" data-id="${esc(r.id)}"><b>${esc(head)}</b><span>${esc(buckLine(r))}</span></button></li>`;
+// dots: { x, y, c (color class), r (record), head (its value as text) }. The list under the chart holds every value in it.
+function dotChart(title, label, keys, inner, dots, note) {
+  return `<div class="card chart"><h3>${title}</h3>${chartKey(keys)}
+    <svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${esc(label)}">${inner}${dots.map(d => `<circle class="dot ${d.c}" cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="4.5" data-id="${esc(d.r.id)}" data-head="${esc(d.head)}"><title>${esc(d.head + ' · ' + buckLine(d.r))}</title></circle>`).join('')}</svg>
+    <ul class="taken picked"><li class="hint">Tap a dot to see which buck it is.${esc(note)}</li></ul>
+    <details class="more"><summary>List every buck shown (${dots.length})</summary><ul class="taken">${dots.map(d => buckRow(d.r, d.head)).join('')}</ul></details></div>`;
+}
+function scoreByAge(bucks) {
+  const rs = bucks.filter(r => r.bc_gross != null && AGES.includes(r.age));
+  if (!rs.length) return '';
+  const at = rs.map(r => AGES.indexOf(r.age)), lo = Math.min(...at), n = Math.max(...at) - lo + 1, w = (CX1 - CX0) / n;
+  const mid = i => CX0 + (i - lo + .5) * w, sc = rs.map(r => r.bc_gross), { y, g } = yAxis(Math.min(...sc), Math.max(...sc), 10);
+  const dots = AGES.flatMap((a, i) => spread(rs.filter(r => r.age === a).map(r => ({ x: mid(i), y: y(r.bc_gross), c: r.pasture.toLowerCase(), r, head: eighths(r.bc_gross) + ' gross' })), w / 2 - 6));
+  const top = dots.reduce((a, b) => b.r.bc_gross > a.r.bc_gross ? b : a), left = top.x > CW - 60;
+  const inner = g + AGES.slice(lo, lo + n).map((a, k) => `<text x="${mid(lo + k)}" y="${CY1 + 17}" text-anchor="middle">${a}</text>`).join('') +
+    `<text class="val" x="${top.x + (left ? -9 : 9)}" y="${top.y + 4}" text-anchor="${left ? 'end' : 'start'}">${eighths(top.r.bc_gross)}</text>`;
+  dots.sort((a, b) => b.r.bc_gross - a.r.bc_gross);
+  return dotChart('Gross score by age', `Gross B&C score of ${rs.length} whitetail bucks by age in years. The highest is ${eighths(top.r.bc_gross)} at ${top.r.age}.`, PAST_KEYS, inner, dots, missingNote(bucks.length - rs.length, 'an age or a score'));
+}
+function weightByDate(bucks) {
+  const rs = bucks.filter(r => r.weight_dressed && parseFloat(r.age) > 0 && r.harvest_date);
+  if (!rs.length) return '';
+  const days = rs.map(r => dayNo(r.harvest_date)), a = Math.min(...days) - 2, b = Math.max(...days) + 2;
+  const x = d => CX0 + 6 + (d - a) / (b - a) * (CX1 - CX0 - 12), wt = rs.map(r => r.weight_dressed), { y, g } = yAxis(Math.min(...wt), Math.max(...wt), 10);
+  const dots = rs.map(r => ({ x: x(dayNo(r.harvest_date)), y: y(r.weight_dressed), c: AGE_BANDS.find(k => k[2](parseFloat(r.age)))[0], r, head: Math.round(r.weight_dressed) + ' lb dressed' })); // not spread apart, which would move a buck to another date
+  // Label the 1st and 15th of each month, or only the 1sts in a long season, or the first day when neither falls in range.
+  const marks = []; for (let d = a; d <= b; d++) { const n = new Date(d * 864e5).getUTCDate(); if (n === 1 || n === 15) marks.push([d, n]); }
+  let ticks = (marks.length > 6 ? marks.filter(m => m[1] === 1) : marks).map(m => m[0]).filter(d => x(d) > CX0 + 14 && x(d) < CX1 - 14);
+  if (!ticks.length) ticks = [Math.round((a + b) / 2)];
+  const first = rs.map(r => r.harvest_date).sort()[0], [m, dd] = String(settings.rutWt || '').split('-').map(p => p.padStart(2, '0'));
+  const peak = [0, 1].map(k => dayNo(`${+first.slice(0, 4) + k}-${m}-${dd}`)).find(d => d >= a && d <= b);
+  const right = peak != null && x(peak) > CW - 90;
+  const inner = g + ticks.map(d => `<text x="${x(d).toFixed(1)}" y="${CY1 + 17}" text-anchor="middle">${dayText(d)}</text>`).join('') +
+    (peak != null ? `<line class="ref" x1="${x(peak)}" x2="${x(peak)}" y1="${CY0 - 8}" y2="${CY1}"/><text x="${x(peak) + (right ? -5 : 5)}" y="${CY0 - 6}" text-anchor="${right ? 'end' : 'start'}">Peak rut ${dayText(peak)}</text>` : '');
+  dots.sort((p, q) => p.r.harvest_date.localeCompare(q.r.harvest_date));
+  return dotChart('Dressed weight (lb) through the season', `Dressed weight in pounds of ${rs.length} whitetail bucks by the date they were taken.`, AGE_BANDS, inner, dots, missingNote(bucks.length - rs.length, 'an age or a weight'));
+}
+function bucksByAge(bucks) {
+  const rs = bucks.filter(r => parseFloat(r.age) > 0);
+  if (!rs.length) return '';
+  const grp = r => parseFloat(r.age) >= 6.5 ? '6.5+' : r.age, all = [...AGES.slice(0, -2), '6.5+'];
+  const at = rs.map(r => all.indexOf(grp(r))), lo = Math.min(...at), ages = all.slice(lo, Math.max(...at) + 1), w = (CX1 - CX0) / ages.length;
+  const n = (a, p) => rs.filter(r => grp(r) === a && r.pasture === p).length;
+  const { y, g } = yAxis(0, Math.max(...ages.map(a => n(a, 'River') + n(a, 'Trophy'))));
+  const cols = ages.map((a, i) => {
+    const x = CX0 + (i + .5) * w; let base = 0;
+    const parts = PASTURES.map(p => [p, n(a, p)]).filter(q => q[1]);
+    return parts.map(([p, k], j) => {
+      const y0 = y(base) - (j ? 2 : 0), y1 = y(base += k), h = Math.max(1, y0 - y1), c = j === parts.length - 1 ? Math.min(4, h) : 0;
+      return `<path class="${p.toLowerCase()}" d="M${x - 12} ${y0}v${c - h}q0 ${-c} ${c} ${-c}h${24 - 2 * c}q${c} 0 ${c} ${c}v${h - c}z"><title>${k} from ${p} at ${a}</title></path>`;
+    }).join('') + (base ? `<text class="val" x="${x}" y="${y(base) - 6}" text-anchor="middle">${base}</text>` : '') + `<text x="${x}" y="${CY1 + 17}" text-anchor="middle">${a}</text>`;
+  }).join('');
+  const split = a => `${n(a, 'River')} River, ${n(a, 'Trophy')} Trophy`;
+  const miss = missingNote(bucks.length - rs.length, 'an age').trim();
+  return `<div class="card chart"><h3>Bucks taken by age</h3>${chartKey(PAST_KEYS)}<svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${esc('Whitetail bucks taken at each age. ' + ages.map(a => `${a}: ${split(a)}`).join('. '))}">${g}${cols}</svg>
+    <ul class="agesplit">${ages.map(a => `<li><b>${a}</b> ${split(a)}</li>`).join('')}</ul>${miss ? `<p class="hint">${miss}</p>` : ''}</div>`;
+}
 function renderSummary() {
   fillSeason($('s_season'), false);
   const se = $('s_season').value;
@@ -791,6 +881,7 @@ function renderSummary() {
   if (!rs.length) { $('sumBody').innerHTML = `${quotaCard(se, rs)}<p class="empty">Nothing logged for ${esc(se)} yet.</p>`; return; }
   const cnt = f => rs.filter(f).length;
   const does = rs.filter(r => r.sex === 'doe' && !isPig(r));
+  const wtBucks = rs.filter(isWtBuck);
   const lacN = does.filter(r => r.lactating != null);
   const kp = [
     [rs.length, 'animals'],
@@ -813,6 +904,7 @@ function renderSummary() {
   $('sumBody').innerHTML = `<div class="kpis">${kp.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>
   ${quotaCard(se, rs)}
   <div class="sgrid">
+    ${scoreByAge(wtBucks)}${weightByDate(wtBucks)}${bucksByAge(wtBucks)}
     ${card('Whitetail buck dressed weight by age', wtB.length && bars(wtB, ' lb'))}
     ${card('Whitetail doe dressed weight by age', wtD.length && bars(wtD, ' lb'))}
     ${card(`Whitetail weight, pre vs post rut (peak ${esc(settings.rutWt)})`, rutW.length && bars(rutW, ' lb'))}
@@ -825,6 +917,16 @@ function renderSummary() {
   </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
 }
 $('s_season').addEventListener('input', renderSummary);
+// A tap picks the closest dot, so it doesn't have to land right on it.
+$('sumBody').addEventListener('click', e => {
+  const svg = e.target.closest('.chart svg'), dots = svg ? [...svg.querySelectorAll('.dot')] : [];
+  if (!dots.length) return;
+  const far = c => { const b = c.getBoundingClientRect(); return Math.hypot(b.x + b.width / 2 - e.clientX, b.y + b.height / 2 - e.clientY); };
+  const c = dots.reduce((a, b) => far(b) < far(a) ? b : a), r = records[c.dataset.id];
+  if (far(c) > 28 || !r) return;
+  dots.forEach(d => d.classList.toggle('on', d === c));
+  svg.parentElement.querySelector('.picked').innerHTML = buckRow(r, c.dataset.head);
+});
 $('sumBody').addEventListener('click', e => { const b = e.target.closest('.taken button'); if (b && records[b.dataset.id]) loadIntoForm(records[b.dataset.id]); });
 
 /* ---------- shed mode ---------- */
