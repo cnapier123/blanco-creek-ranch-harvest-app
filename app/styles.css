@@ -80,7 +80,7 @@ table{border-collapse:collapse;width:100%}
 .totals div{background:var(--bg);border-radius:10px;padding:8px 10px}
 .totals span{display:block;font-size:13px;color:var(--mute)}
 .totals b{font:700 24px "Barlow Condensed",sans-serif}
-.totals .net b{color:var(--acc);font-size:30px}
+.totals .main b{color:var(--acc);font-size:30px}
 
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--band);color:#fff;padding:14px 22px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 .toast.on{opacity:1}

@@ -313,16 +313,16 @@ function refreshForm() {
     $('bc_d_' + k).textContent = k === 'E' ? '' : (a != null || b != null) ? eighths(Math.abs(nz($('bc_R_' + k).value) - nz($('bc_L_' + k).value))) : '';
     for (const [id, v] of [['bc_R_' + k, a], ['bc_L_' + k, b]]) $(id).style.borderColor = Number.isNaN(v) ? 'var(--bad)' : '';
   }
-  $('bcLive').textContent = bc ? eighths(bc.net) : '—';
-  $('bcTotals').innerHTML = bc ? [['Spread credit', bc.sc], ['Right (col 1)', bc.c1], ['Left (col 2)', bc.c2], ...(bc.e ? [['Abnormal points (E)', bc.e]] : []), ['Gross', bc.gross], [bc.e ? 'Side to side differences' : 'Deductions (col 3)', bc.c3],
-    ...(bc.e ? [['Net non-typical', bc.netNon]] : []), ['Net typical', bc.net, 'net']]
+  $('bcLive').textContent = bc ? eighths(bc.gross) : '—';
+  $('bcTotals').innerHTML = bc ? [['Spread credit', bc.sc], ['Right (col 1)', bc.c1], ['Left (col 2)', bc.c2], ...(bc.e ? [['Abnormal points (E)', bc.e]] : []), ['Gross', bc.gross, 'main'], [bc.e ? 'Side to side differences' : 'Deductions (col 3)', bc.c3],
+    ...(bc.e ? [['Net non-typical', bc.netNon]] : []), ['Net typical', bc.net]]
     .map(([l, v, c]) => `<div class="${c || ''}"><span>${l}</span><b>${eighths(v)}</b></div>`).join('') : '';
   // SCI
   const s = sciScore(readSCI());
   $('sciLive').textContent = s != null ? eighths(s) : '—';
   const showBC = !$('bcBox').hidden && bc, showSCI = !$('sciBox').hidden && s != null;
   $('scoreFoot').hidden = !(showBC || showSCI);
-  $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C net typical</span><b>${eighths(bc.net)}</b><small>Gross ${eighths(bc.gross)} · ${bc.e ? `net non-typical ${eighths(bc.netNon)}` : `deductions ${eighths(bc.c3)}`}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
+  $('scoreFoot').innerHTML = showBC ? `<span>B&amp;C gross</span><b>${eighths(bc.gross)}</b><small>Net typical ${eighths(bc.net)} · ${bc.e ? `net non-typical ${eighths(bc.netNon)}` : `deductions ${eighths(bc.c3)}`}</small>` : showSCI ? `<span>SCI total</span><b>${eighths(s)}</b>` : '';
 }
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
@@ -505,7 +505,7 @@ function filtered() {
     (!q || `${r.hunter || ''} ${r.notes || ''} ${r.species_other || ''} ${r.tag_no || ''} ${ranchNo(r)} ${abnormalText(r)}`.toLowerCase().includes(q)))
     .sort((a, b) => b.harvest_date.localeCompare(a.harvest_date) || b.created_at.localeCompare(a.created_at));
 }
-const scoreText = r => r.bc_net != null ? `B&C ${eighths(r.bc_net)}` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
+const scoreText = r => r.bc_gross != null ? `B&C ${eighths(r.bc_gross)} gross` : r.sci_score != null ? `SCI ${eighths(r.sci_score)}` : '';
 const wTxt = (r, k) => r[k] == null ? '' : `${Math.round(r[k])}${r.weight_estimated === k.replace('weight_', '') ? ' (est)' : ''}`;
 function renderList() {
   fillSeason($('r_season'), true);
@@ -806,7 +806,7 @@ function renderSummary() {
   const top = (k, lbl) => rs.filter(r => r[k] != null).sort((a, b) => b[k] - a[k]).slice(0, 5).map(r => `<li><b>${eighths(r[k])}</b> ${esc(lbl)}, ${esc(r.age || '?')} yrs, ${esc(r.pasture)}, ${esc(r.harvest_date)}${r.hunter ? ', ' + esc(r.hunter) : ''}</li>`).join('');
   const card = (t, body) => body ? `<div class="card"><h3>${t}</h3>${body}</div>` : '';
   const wtB = ageBars('whitetail', 'buck'), wtD = ageBars('whitetail', 'doe'), rutW = rutBars('whitetail'), rutA = rutBars('axis');
-  const tB = top('bc_net', 'B&C'), tS = top('sci_score', 'SCI');
+  const tB = top('bc_gross', 'B&C'), tS = top('sci_score', 'SCI');
   const bn = {}; for (const r of rs) if (r.blind) { const k = `${r.pasture} · ${r.blind}`; bn[k] = (bn[k] || 0) + 1; }
   const blindBars = Object.entries(bn).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l, v]) => ({ l, v, n: null }));
   const shots = rs.map(r => r.shot_yards).filter(x => x > 0);
@@ -820,7 +820,7 @@ function renderSummary() {
     ${card('Animals by pasture', bars(pastures, ''))}
     ${card('Animals by blind', blindBars.length && bars(blindBars, ''))}
     ${card('Average shot distance', shots.length && `<div class="kpis" style="margin:0"><div><b>${Math.round(avg(shots))}</b><span>yards, ${shots.length} shot${shots.length === 1 ? '' : 's'} (longest ${Math.max(...shots)})</span></div></div>`)}
-    ${card('Top B&C whitetail bucks (net typical)', tB && `<ol class="top5">${tB}</ol>`)}
+    ${card('Top B&C whitetail bucks (gross)', tB && `<ol class="top5">${tB}</ol>`)}
     ${card('Top SCI axis bucks', tS && `<ol class="top5">${tS}</ol>`)}
   </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
 }

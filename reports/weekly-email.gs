@@ -67,7 +67,7 @@ function animal(r) {
 }
 
 function score(r) {
-  if (r.bc_net != null) return 'B&C ' + eighths(+r.bc_net);
+  if (r.bc_gross != null) return 'B&C ' + eighths(+r.bc_gross) + ' gross';
   if (r.sci_score != null) return 'SCI ' + eighths(+r.sci_score);
   return '';
 }
@@ -88,7 +88,7 @@ function buildEmail(rows, now, site) {
   var trophy = count(rows, function (r) { return r.pasture === 'Trophy'; });
   var buckW = avg(rows.filter(function (r) { return r.species === 'whitetail' && r.sex === 'buck' && r.weight_dressed; }).map(function (r) { return +r.weight_dressed; }));
   var doeW = avg(rows.filter(function (r) { return r.species === 'whitetail' && r.sex === 'doe' && r.weight_dressed; }).map(function (r) { return +r.weight_dressed; }));
-  var top = rows.filter(function (r) { return r.bc_net != null; }).sort(function (a, b) { return b.bc_net - a.bc_net; })[0];
+  var top = rows.filter(function (r) { return r.bc_gross != null; }).sort(function (a, b) { return b.bc_gross - a.bc_gross; })[0];
 
   var startLabel = Utilities_formatDate(weekAgo), endLabel = Utilities_formatDate(now);
   var subject = 'Blanco Creek harvest: ' + week.length + ' logged this week (' + season + ' this season)';
@@ -121,7 +121,7 @@ function buildEmail(rows, now, site) {
     '<li>River pasture: ' + river + ', Trophy pasture: ' + trophy + '</li>' +
     (buckW ? '<li>Average dressed weight, whitetail bucks: ' + buckW + ' lb</li>' : '') +
     (doeW ? '<li>Average dressed weight, whitetail does: ' + doeW + ' lb</li>' : '') +
-    (top ? '<li>Top B&amp;C buck: ' + esc(eighths(+top.bc_net)) + ' (' + esc(top.hunter) + ', ' + esc(fmtDate(top.harvest_date)) + ')</li>' : '') +
+    (top ? '<li>Top B&amp;C buck: ' + esc(eighths(+top.bc_gross)) + ' gross (' + esc(top.hunter) + ', ' + esc(fmtDate(top.harvest_date)) + ')</li>' : '') +
     '</ul>' +
     (site ? '<p><a href="' + esc(site) + '" style="color:#f26a1b;font-weight:700">Open the harvest log</a></p>' : '') +
     '</div>';
