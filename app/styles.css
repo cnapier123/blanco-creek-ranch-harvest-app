@@ -223,3 +223,14 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 .abrow{display:grid;grid-template-columns:92px minmax(0,1fr) 48px;gap:8px;margin-bottom:8px}.abrow .ablen{text-align:center;padding-inline:6px}.abrow .abrm{padding:0}.abrow .abother{grid-column:1/-1}
 .abcol.check::after{content:"Check this against the paper";color:var(--bad);font-weight:600;font-size:15px}
 .meas input:read-only{background:none;border-style:dashed}
+/* season charts */
+.chart{--river:light-dark(#1f6fb2,#4f9fd6);--trophy:light-dark(#e0600f,#f26a1b);--young:light-dark(#7cc08a,#2f7a48);--mid:light-dark(#2f9150,#57b574);--old:light-dark(#0f4f2a,#b4ecc4)}
+.chart svg{display:block;width:100%;height:auto;margin:4px 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.chart text{font:500 12px Barlow,sans-serif;fill:var(--mute)}.chart text.val{font-weight:700;font-size:13px;fill:var(--ink);stroke:var(--bg);stroke-width:4;paint-order:stroke}
+.chart .grid{stroke:var(--line)}.chart .ref{stroke:var(--mute);stroke-width:1.5;stroke-dasharray:6 4}
+.chart .river{--c:var(--river)}.chart .trophy{--c:var(--trophy)}.chart .young{--c:var(--young)}.chart .mid{--c:var(--mid)}.chart .old{--c:var(--old)}
+.chart path,.chart .dot{fill:var(--c)}.chart .dot{stroke:var(--bg);stroke-width:1.5;cursor:pointer}.chart .dot.on{stroke:var(--ink);stroke-width:2.5}
+.ckey{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:15px;margin-top:6px}.ckey span::before{content:"";display:inline-block;width:11px;height:11px;margin-right:5px;border-radius:50%;background:var(--c);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.picked{min-height:72px;margin:0}.picked li{border:0}
+.chart details .taken{max-height:320px;overflow-y:auto}
+.agesplit{list-style:none;margin:6px 0 0;padding:0;font-size:15px;color:var(--mute)}.agesplit b{display:inline-block;min-width:38px;color:var(--ink)}
