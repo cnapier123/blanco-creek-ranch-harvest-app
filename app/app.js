@@ -806,7 +806,7 @@ function renderSummary() {
   const top = (k, lbl) => rs.filter(r => r[k] != null).sort((a, b) => b[k] - a[k]).slice(0, 5).map(r => `<li><b>${eighths(r[k])}</b> ${esc(lbl)}, ${esc(r.age || '?')} yrs, ${esc(r.pasture)}, ${esc(r.harvest_date)}${r.hunter ? ', ' + esc(r.hunter) : ''}</li>`).join('');
   const card = (t, body) => body ? `<div class="card"><h3>${t}</h3>${body}</div>` : '';
   const wtB = ageBars('whitetail', 'buck'), wtD = ageBars('whitetail', 'doe'), rutW = rutBars('whitetail'), rutA = rutBars('axis');
-  const tB = top('bc_net', 'B&C'), tS = top('sci_score', 'SCI');
+  const tB = top('bc_gross', 'B&C'), tS = top('sci_score', 'SCI');
   const bn = {}; for (const r of rs) if (r.blind) { const k = `${r.pasture} · ${r.blind}`; bn[k] = (bn[k] || 0) + 1; }
   const blindBars = Object.entries(bn).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([l, v]) => ({ l, v, n: null }));
   const shots = rs.map(r => r.shot_yards).filter(x => x > 0);
@@ -820,7 +820,7 @@ function renderSummary() {
     ${card('Animals by pasture', bars(pastures, ''))}
     ${card('Animals by blind', blindBars.length && bars(blindBars, ''))}
     ${card('Average shot distance', shots.length && `<div class="kpis" style="margin:0"><div><b>${Math.round(avg(shots))}</b><span>yards, ${shots.length} shot${shots.length === 1 ? '' : 's'} (longest ${Math.max(...shots)})</span></div></div>`)}
-    ${card('Top B&C whitetail bucks (net typical)', tB && `<ol class="top5">${tB}</ol>`)}
+    ${card('Top B&C whitetail bucks (gross)', tB && `<ol class="top5">${tB}</ol>`)}
     ${card('Top SCI axis bucks', tS && `<ol class="top5">${tS}</ol>`)}
   </div><p class="hint">Weights are field-dressed; numbers in brackets are how many animals. Estimated weights are included.</p>`;
 }
