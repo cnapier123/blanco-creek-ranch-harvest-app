@@ -148,3 +148,4 @@ alter table public.harvests
 -- and then supabase/migrations/20261224180000_shed_tpwd_log.sql
 -- and then supabase/migrations/20261224200000_tag_sets.sql (also needed for the Whitetail tags boxes in Setup)
 -- Photos of paper forms: supabase/migrations/20261224213000_form_photos.sql
+-- Email scripts in reports/: supabase/migrations/20261228230000_report_access.sql
