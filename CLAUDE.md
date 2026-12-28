@@ -13,3 +13,5 @@
   applied by the owner in the Supabase SQL editor; never change the hosted database without asking.
 - When asked to read photos of the ranch's paper forms, follow `FORMS.md`. The readings hold hunters' details: give them in the
   chat only, never in the repo.
+- `reports/morning-email.gs` holds copies of the quota rules, tag checks and blind lists from `app/app.js`. Change both together.
+  Scripts in `reports/` run in the owner's Google Apps Script: merging changes nothing until the owner pastes the new file there.
