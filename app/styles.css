@@ -138,7 +138,6 @@ a.btn,label.btn{display:inline-flex;align-items:center;font:700 18px Barlow,sans
 .thumbs .rm{position:absolute;top:4px;right:4px;min-height:36px;padding:4px 10px;font-size:14px;background:#000a;color:#fff;border-radius:99px}
 .thumbs .wait{position:absolute;left:4px;bottom:4px;font-size:12px;background:#000a;color:#fff;border-radius:99px;padding:1px 8px}
 label.camera{position:relative;justify-content:center;width:100%;max-width:420px;background:var(--band);color:#fff;border-color:var(--band);min-height:60px;font-size:20px;cursor:pointer}
-label.camera.need{background:var(--acc);border-color:var(--acc)}
 label.camera input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
 .viewer{position:fixed;inset:0;background:#000e;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px}
 .viewer[hidden]{display:none}
@@ -208,7 +207,8 @@ body:not(.shed) .shedonly,body.shed .fullonly{display:none}
 .scan .found{background:var(--tan);border-radius:14px;padding:12px 16px;margin-bottom:18px}.scan .found p{margin:0;font-weight:600}.scan .found ul{margin:6px 0 0;padding-left:20px}
 .check input,.check textarea,.check .seg input:checked+span{box-shadow:0 0 0 3px var(--bad)}
 .fld.check::after,fieldset.check::after{content:"Check this against the paper";color:var(--bad);font-weight:600;font-size:15px}
-.paper{margin-bottom:24px}.paper .camera{max-width:none;min-height:96px;font-size:26px;text-align:center}#paperState{font-weight:600}
+.paper{margin-bottom:18px}.paperask{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;color:var(--mute)}.paperbtn{position:relative;overflow:hidden;cursor:pointer}.paperbtn input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.paperbtn:focus-within{outline:3px solid var(--acc);outline-offset:1px}
+#paperState{font-weight:600}#paperState:empty{display:none}
 #paperLast{display:flex;gap:14px;align-items:center;margin:12px 0}#paperLast img{width:120px;border-radius:10px;border:2px solid var(--line)}#paperLast p{margin:0}
 .formpics{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin:12px 0}
 .formpics figure{margin:0;border:2px solid var(--line);border-radius:12px;overflow:hidden}.formpics figure.on{border-color:var(--acc)}

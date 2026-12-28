@@ -39,18 +39,16 @@
 <main>
 <!-- LOG -->
 <section id="v-log" class="view">
-  <div class="paper shedonly">
-    <h2>Log an animal</h2>
-    <label class="btn camera need"><span>Take photo of the paper form</span><input type="file" id="paperInput" accept="image/*" capture="environment"></label>
-    <p class="hint">Fill in the paper form first. Lay it flat and get the whole page in the picture.</p>
-    <div id="paperLast" hidden><img id="paperLastImg" alt="The last form photo"><p>Can you read everything in the photo? If not, take another one.</p></div>
-    <p id="paperState" role="status"></p>
-    <button type="button" class="ghost" id="typeIt">Type it in instead</button>
-  </div>
   <form id="f" novalidate>
     <div class="formhead">
       <h2 id="formTitle">Log an animal</h2>
       <button type="button" id="cancelEdit" class="ghost" hidden>Cancel edit</button>
+    </div>
+
+    <div class="paper shedonly" id="paperBox">
+      <div class="paperask"><span>Filled in a paper form instead?</span><label class="btn ghost paperbtn"><span>Take photo of the paper form</span><input type="file" id="paperInput" accept="image/*" capture="environment"></label></div>
+      <div id="paperLast" hidden><img id="paperLastImg" alt="The last form photo"><p>Can you read everything in the photo? If so, you're done, and there is no need to type it in too. If not, take another one.</p></div>
+      <p id="paperState" role="status"></p>
     </div>
 
     <div class="scan" id="scanNote" role="status"></div>

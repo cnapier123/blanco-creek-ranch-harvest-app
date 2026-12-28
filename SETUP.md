@@ -104,8 +104,9 @@ warning never blocks a save: tapping Save again keeps the tag as typed.
 
 Run `supabase/migrations/20261224213000_form_photos.sql` once in the Supabase SQL Editor, before this version goes live.
 
-1. **In the shed:** fill in the paper form, then tap **Take photo of the paper form**. Photos wait on the tablet until there
-   is a signal. **Type it in instead** still opens the full form. The tablet can add form photos but can't open old ones.
+1. **In the shed:** the tablet opens on the entry form, and typing the animal in there is the first choice. For an animal
+   written on a paper form instead, tap **Take photo of the paper form** at the top. Photos wait on the tablet until there
+   is a signal. The tablet can add form photos but can't open old ones.
 2. **Every so often, on a full account:** open **Paper forms**, tap **Get photos** and send them to Claude in the ranch's
    Claude project. Check what Claude read, then ask for the block to paste.
 3. Paste the block under **Add what Claude read** and tap **Show a preview**. Animals that are ready are ticked. Anything
