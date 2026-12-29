@@ -327,13 +327,14 @@ function refreshForm() {
 $('f').addEventListener('input', refreshForm);
 $('f').addEventListener('change', refreshForm);
 
+let formDay = ''; // the date the form filled in by itself
 function resetForm() {
   editing = null;
   draftId = uuid(); formPhotos = []; photoWarned = false; tagWarned = ''; autoTag = autoTagFor = '';
   $('f').reset();
   setAbnormal('R', []); setAbnormal('L', []);
   $('sciMore').open = false; $('shotBox').open = false; $('bcBox').open = false; $('sciBox').open = false; bcReqWas = false;
-  $('harvest_date').value = today();
+  $('harvest_date').value = formDay = today();
   $('formTitle').textContent = 'Log an animal';
   $('cancelEdit').hidden = true;
   $('delBtn').hidden = true;
@@ -342,6 +343,7 @@ function resetForm() {
   $('formErr').textContent = ''; $('hunterNote').textContent = '';
   autoFilled = { lic: null, addr: null };
   clearScanMarks();
+  if (lastForm) { URL.revokeObjectURL(lastForm); lastForm = ''; $('paperLastImg').removeAttribute('src'); }
   fillHunterList();
   refreshForm();
   if (shed.on) applyHunter();
@@ -351,6 +353,18 @@ function fillHunterList() {
   $('hunterList').innerHTML = [...new Set([...live().map(r => r.hunter), ...(shed.on && shed.refs?.hunters || []).map(h => h.name)].filter(Boolean))].sort().map(h => `<option value="${esc(h)}">`).join('');
 }
 $('cancelEdit').addEventListener('click', resetForm);
+
+// The shed tablet sits with the form open, sometimes for days. A form nobody has started gets today's date again, and
+// waking the tablet after a while brings back a fresh form. Anything already typed is left alone.
+const formStarted = () => !!(editing || scanNotes || formPhotos.length || [...$('f').querySelectorAll('input,select,textarea')].some(e => e.type === 'radio' ? e.checked : !['harvest_date', 'tag_no'].includes(e.id) && e.value));
+function freshenForm() { if (!formStarted() && formDay !== today() && $('harvest_date').value === formDay) resetForm(); }
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (shed.on && Date.now() - hiddenAt > 10 * 60000 && !formStarted()) { resetForm(); location.hash = '#log'; scrollTo(0, 0); }
+  freshenForm();
+});
+setInterval(() => { if (shed.on && document.activeElement !== $('harvest_date')) freshenForm(); }, 60000);
 
 function fillForm(r) {
   resetForm();
@@ -950,7 +964,7 @@ function shedHunterHints() {
 // Switches this device in or out of shed mode. Entries still waiting to upload are always kept.
 function setShed(on) {
   if (shed.on === on) return;
-  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog(); typing = false; dropForms();
+  shed.on = on; shed.device ||= on; shed.refs = null; saveShed(); clearShedLog(); dropForms();
   for (const id of Object.keys(records)) if (!outbox.includes(id)) delete records[id];
   LS.set(K.pull, '1970-01-01T00:00:00Z');
   if (on) {
@@ -1379,11 +1393,11 @@ function renderScan() {
 $('f').addEventListener('input', e => e.target.closest('.check')?.classList.remove('check'));
 
 /* ---------- paper forms: photos ---------- */
-// The shed fills in the paper and takes a photo of it. Photos wait on the device until there is a signal, then go to the
+// The shed types into the open form. A photo of a filled-in paper form is the second choice. Photos wait on the device until there is a signal, then go to the
 // private photo bucket under paper/, with a row in form_photos. The shed account can add them but never see them again.
 const paperPath = id => `paper/${id}.jpg`, formName = id => `form-${id.slice(0, 8)}`;
 let formQ = LS.get(K.formQ, []); // [{ id, at }] photos not uploaded yet
-let formUpErr = '', typing = false, sentToday = LS.get(K.formSent, { day: '', n: 0 }), lastForm = '';
+let formUpErr = '', sentToday = LS.get(K.formSent, { day: '', n: 0 }), lastForm = '';
 async function addFormPhotos(files) {
   let n = 0;
   for (const file of files) {
@@ -1425,11 +1439,8 @@ function renderPaper() {
   $('paperState').textContent = [n && `${n} form photo${n === 1 ? '' : 's'} taken today.`,
     w ? `${w} waiting to upload. ${one ? 'It is' : 'They are'} safe on this tablet and will go up ${formUpErr && navigator.onLine ? 'once the ranch office fixes the upload' : 'when there is a signal'}.` : n && 'All uploaded.'].filter(Boolean).join(' ');
   $('paperLast').hidden = !lastForm; if (lastForm) $('paperLastImg').src = lastForm;
-  // The tablet opens on the photo button. Typing is one tap away, and fixing an entry always shows the form.
-  const show = !shed.on || typing || !!editing;
-  $('f').hidden = !show; $('typeIt').textContent = show ? 'Hide the typed form' : 'Type it in instead'; $('typeIt').hidden = !!editing;
+  $('paperBox').hidden = !!editing;
 }
-$('typeIt').addEventListener('click', () => { typing = !typing; renderPaper(); });
 
 /* ---------- paper forms: the list to enter, and the import box ---------- */
 let forms = [], formsDone = [], formsErr = '', formBlobs = {}, formPicked = new Set(), readings = [], importRows = [];
